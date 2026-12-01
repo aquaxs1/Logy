@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Logy
+GenericName=Log-Viewer
+Comment=Zentrales Log-Tool für Anwendungs- und Systemlogs
+Exec=logy
+Icon=logy
+Terminal=false
+Categories=System;Monitor;Utility;
+StartupWMClass=logy

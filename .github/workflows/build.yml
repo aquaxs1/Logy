@@ -28,25 +28,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-22.04, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: GTK/WebKit installieren
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
       - run: go vet ./...
       - run: go test ./...
 
   build:
     name: Build ${{ matrix.name }}
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
         include:
-          - { name: windows-x64, goos: windows, goarch: amd64, file: logy.exe }
-          - { name: linux-x64,   goos: linux,   goarch: amd64, file: logy }
-          - { name: linux-arm64, goos: linux,   goarch: arm64, file: logy }
+          # Windows: reines Go (WebView2), Cross-Compile von Linux, GUI-Subsystem ohne Konsole
+          - { name: windows-x64, runner: ubuntu-22.04, goos: windows, goarch: amd64, cgo: "0", file: logy.exe, ldflags: "-H windowsgui" }
+          # Linux: GTK3 + WebKitGTK 4.1 (cgo); auf 22.04 gebaut für ältere glibc
+          - { name: linux-x64, runner: ubuntu-22.04, goos: linux, goarch: amd64, cgo: "1", file: logy, ldflags: "" }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,25 +58,39 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: GTK/WebKit installieren
+        if: matrix.goos == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
       - name: Version bestimmen
         id: ver
         shell: bash
         run: |
           if [[ -n "$RELEASE_TAG" ]]; then
-            echo "version=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+            v="${RELEASE_TAG}"
           else
-            echo "version=dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+            v="dev-${GITHUB_SHA::7}"
           fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          # numerische Version für die Windows-Dateiinfo, z.B. 0.1 -> 0.1.0.0
+          n=$(echo "$v" | sed -E 's/^v//; s/[^0-9.].*$//')
+          IFS=. read -r a b c d <<< "$n"
+          echo "winver=${a:-0}.${b:-0}.${c:-0}.${d:-0}" >> "$GITHUB_OUTPUT"
+      - name: Windows-Ressourcen (Icon, Manifest, Version)
+        if: matrix.goos == 'windows'
+        run: |
+          go install github.com/tc-hib/go-winres@v0.3.3
+          go-winres make --in winres/winres.json --arch amd64 --out rsrc \
+            --file-version "${{ steps.ver.outputs.winver }}" --product-version "${{ steps.ver.outputs.version }}"
       - name: Kompilieren
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: "0"
+          CGO_ENABLED: ${{ matrix.cgo }}
         run: |
           mkdir -p dist
-          go build -trimpath -ldflags "-s -w -X main.version=${{ steps.ver.outputs.version }}" -o dist/${{ matrix.file }} .
-      - name: Smoke-Test (Linux x64)
-        if: matrix.name == 'linux-x64'
+          go build -trimpath -ldflags "-s -w ${{ matrix.ldflags }} -X main.version=${{ steps.ver.outputs.version }}" -o dist/${{ matrix.file }} .
+      - name: Smoke-Test
+        if: matrix.goos == 'linux'
         run: ./dist/logy version
       - name: Paketieren
         run: |
@@ -80,13 +98,14 @@ jobs:
           if [ "${{ matrix.goos }}" = "windows" ]; then
             zip -9 ../logy-${{ matrix.name }}.zip ${{ matrix.file }}
           else
-            chmod +x ${{ matrix.file }}
-            tar -czf ../logy-${{ matrix.name }}.tar.gz ${{ matrix.file }}
+            chmod +x logy
+            cp ../assets/logy.desktop ../assets/logy.png .
+            tar -czf ../logy-${{ matrix.name }}.tar.gz logy logy.desktop logy.png
           fi
       - uses: actions/upload-artifact@v4
         with:
           name: logy-${{ matrix.name }}
-          path: dist/${{ matrix.file }}
+          path: dist/*
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: env.RELEASE_TAG != ''

@@ -2,7 +2,7 @@
 
 **Logy** ist ein zentrales Log-Tool: Es sammelt die Logs deiner Anwendungen (z.B. Firefox, Roblox, Minecraft) und des Betriebssystems (Windows-Ereignisanzeige bzw. Linux-journald/syslog) an einem Ort, live und durchsuchbar. KI-Agenten können über **MCP** angeschlossen werden und alle Funktionen selbst nutzen.
 
-Logy ist eine einzelne ausführbare Datei ohne Abhängigkeiten. Beim Start öffnet sich die Oberfläche im Browser unter <http://127.0.0.1:7878>.
+Logy ist eine Desktop-App mit eigenem Fenster, ohne Konsole und ohne Browser. Unter Windows ist es eine einzelne `logy.exe`.
 
 ## Funktionen
 
@@ -17,27 +17,41 @@ Logy ist eine einzelne ausführbare Datei ohne Abhängigkeiten. Beim Start öffn
 
 ## Installation
 
-Fertige Builds liegen unter **Actions → Build → Artifacts**. Ab einem Tag `v*` landen sie außerdem unter **Releases**.
+Die fertigen Dateien liegen unter **Releases**. Jeder Build steht außerdem unter **Actions → Build → Artifacts**.
 
-| Datei | System |
-|---|---|
-| `logy.exe` (windows-x64) | Windows 10/11 |
-| `logy` (linux-x64 / linux-arm64) | Linux |
+### Windows 10/11
+
+`logy-windows-x64.zip` entpacken und `logy.exe` starten. Das Fenster nutzt die *Microsoft Edge WebView2 Runtime*, die in Windows 10/11 bereits enthalten ist. Falls sie fehlt, weist Logy beim Start darauf hin ([Download](https://go.microsoft.com/fwlink/p/?LinkId=2124703)).
+
+### Linux (x64)
+
+Benötigt GTK 3 und WebKitGTK 4.1. Auf Desktops mit GNOME ist das meist schon installiert:
 
 ```bash
-# Linux
-chmod +x logy && ./logy
+sudo apt install libwebkit2gtk-4.1-0        # Debian/Ubuntu 22.04+
+sudo dnf install webkit2gtk4.1              # Fedora
+sudo pacman -S webkit2gtk-4.1               # Arch
+
+tar -xzf logy-linux-x64.tar.gz
+./logy
+# optional ins Anwendungsmenü aufnehmen:
+install -Dm755 logy ~/.local/bin/logy
+install -Dm644 logy.png ~/.local/share/icons/hicolor/256x256/apps/logy.png
+install -Dm644 logy.desktop ~/.local/share/applications/logy.desktop
 ```
 
-Unter Windows startest du `logy.exe` per Doppelklick. Das Konsolenfenster zeigt die Adresse an und beendet Logy beim Schließen.
-
-### Optionen
+### Befehle
 
 ```
-logy [--port 7878] [--config pfad] [--no-browser]
-logy mcp            # MCP über stdio für KI-Agenten
+logy                 App mit Fenster starten (Standard)
+logy --browser       Oberfläche stattdessen im Browser öffnen
+logy serve           nur Hintergrunddienst (API + MCP), kein Fenster
+logy mcp             MCP über stdio für KI-Agenten
 logy version
+Optionen: --port 7878  --config pfad
 ```
+
+Wird das Fenster geschlossen, beendet sich Logy. Ein zweiter Start öffnet ein weiteres Fenster zur laufenden Instanz. Logys eigene Meldungen landen in `logy.log` im Konfigurationsordner.
 
 ## Quellen konfigurieren
 
@@ -123,8 +137,8 @@ Logy lauscht ausschließlich auf `127.0.0.1`. Anfragen mit fremdem `Host`- oder 
 ```bash
 go test ./...
 go run . --port 7979
-# Windows-Build von Linux aus:
-GOOS=windows GOARCH=amd64 go build -o logy.exe .
+# Windows-Build von Linux aus (ohne Konsole):
+GOOS=windows GOARCH=amd64 go build -ldflags "-H windowsgui" -o logy.exe .
 ```
 
-Logy ist in Go geschrieben und kommt ohne externe Abhängigkeiten aus. Die Oberfläche (`internal/server/web`) wird in die Binärdatei eingebettet.
+Logy ist in Go geschrieben. Die Oberfläche (`internal/server/web`) ist in die Binärdatei eingebettet. Das Fenster öffnet `internal/gui`: unter Windows mit WebView2 (reines Go, kein cgo), unter Linux mit GTK3/WebKitGTK (cgo, `libgtk-3-dev libwebkit2gtk-4.1-dev`). Icon, Manifest und Versionsinfo der `.exe` kommen aus `winres/` (erzeugt mit `go-winres make --in winres/winres.json --arch amd64 --out rsrc`).

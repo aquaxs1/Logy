@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/aquaxs1/logy/internal/agent"
 	"github.com/aquaxs1/logy/internal/collect"
 	"github.com/aquaxs1/logy/internal/config"
+	"github.com/aquaxs1/logy/internal/gui"
 	"github.com/aquaxs1/logy/internal/logs"
 	"github.com/aquaxs1/logy/internal/server"
 )
@@ -28,11 +30,17 @@ import (
 // version is set at build time via -ldflags "-X main.version=...".
 var version = "dev"
 
+func init() {
+	// GTK and WebView2 must run on the main OS thread.
+	runtime.LockOSThread()
+}
+
 func usage() {
 	fmt.Fprintf(os.Stderr, `Logy %s – zentrales Log-Tool
 
 Verwendung:
-  logy [optionen]          Startet Logy und öffnet die Oberfläche im Browser
+  logy [optionen]          Startet Logy als App mit eigenem Fenster
+  logy serve [optionen]    Nur Hintergrunddienst (API + MCP), ohne Fenster
   logy mcp [optionen]      MCP-Server über stdio für KI-Agenten (Claude, Cursor, …)
   logy version             Zeigt die Version
 
@@ -47,17 +55,27 @@ func main() {
 	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
 		cmd, args = args[0], args[1:]
 	}
+	if cmd != "mcp" && (cmd != "" || len(args) > 0) {
+		// Command line use: show output in the calling terminal (Windows GUI build).
+		gui.AttachConsole()
+	}
 	fs := flag.NewFlagSet("logy", flag.ExitOnError)
 	flag.CommandLine = fs
-	port := fs.Int("port", 0, "Port der Oberfläche und API (Standard aus Konfiguration, 7878)")
+	port := fs.Int("port", 0, "Port der internen API (Standard aus Konfiguration, 7878)")
 	cfgPath := fs.String("config", config.DefaultPath(), "Pfad zur Konfigurationsdatei")
-	noBrowser := fs.Bool("no-browser", false, "Browser beim Start nicht öffnen")
+	browser := fs.Bool("browser", false, "Oberfläche im Browser statt im App-Fenster öffnen")
 	fs.Usage = usage
 	_ = fs.Parse(args)
 
 	switch cmd {
-	case "", "serve":
-		runUI(*cfgPath, *port, !*noBrowser)
+	case "":
+		mode := modeWindow
+		if *browser || !gui.Available {
+			mode = modeBrowser
+		}
+		runUI(*cfgPath, *port, mode)
+	case "serve":
+		runUI(*cfgPath, *port, modeHeadless)
 	case "mcp":
 		runMCP(*cfgPath, *port)
 	case "version":
@@ -68,6 +86,35 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Unbekannter Befehl %q\n\n", cmd)
 		usage()
 		os.Exit(2)
+	}
+}
+
+type uiMode int
+
+const (
+	modeWindow uiMode = iota
+	modeBrowser
+	modeHeadless
+)
+
+// fail reports a fatal error as dialog (window mode) or on stderr and exits.
+func fail(mode uiMode, msg string) {
+	log.Print(msg)
+	if mode == modeWindow {
+		gui.ShowError("Logy", msg)
+	} else {
+		fmt.Fprintln(os.Stderr, msg)
+	}
+	os.Exit(1)
+}
+
+// setupLogFile sends Logy's own diagnostics to a file, since the app has no console.
+func setupLogFile() {
+	dir := config.Dir()
+	_ = os.MkdirAll(dir, 0o755)
+	f, err := os.OpenFile(filepath.Join(dir, "logy.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err == nil {
+		log.SetOutput(f)
 	}
 }
 
@@ -120,32 +167,52 @@ func alreadyRunning(addr string) bool {
 	return resp.StatusCode == 200 && strings.Contains(string(b), `"mcpUrl"`)
 }
 
-func runUI(cfgPath string, port int, openBrowser bool) {
+func runUI(cfgPath string, port int, mode uiMode) {
+	if mode == modeWindow {
+		setupLogFile()
+	}
 	cfg := loadConfig(cfgPath, port)
 	addr := "127.0.0.1:" + strconv.Itoa(cfg.Port)
 	url := "http://" + addr + "/"
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		if alreadyRunning(addr) {
-			fmt.Println("Logy läuft bereits:", url)
-			if openBrowser {
-				openURL(url)
-			}
-			return
+		if !alreadyRunning(addr) {
+			fail(mode, fmt.Sprintf("Port %d ist belegt (%v).\nBitte das andere Programm beenden oder Logy mit --port starten.", cfg.Port, err))
 		}
-		log.Fatalf("Port %d ist belegt: %v (anderen Port mit --port wählen)", cfg.Port, err)
+		// Another Logy instance is running: just show its interface.
+		switch mode {
+		case modeWindow:
+			if err := gui.Run(url, "Logy", config.Dir()); err != nil {
+				fail(mode, err.Error())
+			}
+		case modeBrowser:
+			openURL(url)
+		default:
+			fmt.Println("Logy läuft bereits:", url)
+		}
+		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	a := startApp(ctx, cfgPath, cfg, ln)
-	fmt.Printf("Logy %s läuft auf %s\n", version, url)
-	fmt.Printf("MCP-Endpunkt für KI-Agenten: http://%s/mcp\n", a.addr)
-	fmt.Printf("Konfiguration: %s\n", cfgPath)
-	fmt.Println("Beenden mit Strg+C.")
-	if openBrowser {
-		openURL(url)
+	log.Printf("Logy %s läuft auf %s, MCP: http://%s/mcp, Konfiguration: %s", version, url, a.addr, cfgPath)
+
+	switch mode {
+	case modeWindow:
+		if err := gui.Run(url, "Logy", config.Dir()); err != nil {
+			fail(mode, "Das App-Fenster konnte nicht geöffnet werden:\n"+err.Error()+"\n\nTipp: logy --browser öffnet die Oberfläche im Browser.")
+		}
+		// Window closed: quit.
+	default:
+		fmt.Printf("Logy %s läuft auf %s\n", version, url)
+		fmt.Printf("MCP-Endpunkt für KI-Agenten: http://%s/mcp\n", a.addr)
+		fmt.Printf("Konfiguration: %s\n", cfgPath)
+		fmt.Println("Beenden mit Strg+C.")
+		if mode == modeBrowser {
+			openURL(url)
+		}
+		<-ctx.Done()
 	}
-	<-ctx.Done()
 	shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	_ = a.srv.Shutdown(shutdown)
