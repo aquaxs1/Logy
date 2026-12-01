@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Logy</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%234f8cff'/%3E%3Cpath d='M9 8v16h14' stroke='white' stroke-width='3.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo">L</span>Logy</div>
+  <nav class="tabs" id="tabs" role="tablist"></nav>
+  <div class="top-actions">
+    <button class="btn ghost" id="btnAgent" title="KI-Agenten verbinden">🤖 KI-Agenten</button>
+    <button class="btn ghost icon" id="btnTheme" title="Hell/Dunkel">◐</button>
+    <button class="btn ghost icon" id="btnSettings" title="Quellen verwalten">⚙</button>
+  </div>
+</header>
+
+<section class="toolbar">
+  <div class="search">
+    <span class="search-icon">⌕</span>
+    <input id="search" type="search" placeholder="Suchen… (Strg+F)" autocomplete="off" spellcheck="false">
+    <button class="toggle" id="optRegex" title="Regulärer Ausdruck">.*</button>
+    <button class="toggle" id="optCase" title="Groß-/Kleinschreibung beachten">Aa</button>
+  </div>
+  <div class="levels" id="levels"></div>
+  <select id="range" title="Zeitraum">
+    <option value="">Gesamter Zeitraum</option>
+    <option value="5m">Letzte 5 Min.</option>
+    <option value="15m">Letzte 15 Min.</option>
+    <option value="1h">Letzte Stunde</option>
+    <option value="6h">Letzte 6 Std.</option>
+    <option value="24h">Letzte 24 Std.</option>
+    <option value="7d">Letzte 7 Tage</option>
+  </select>
+  <div class="spacer"></div>
+  <button class="btn" id="btnLive" title="Live-Aktualisierung pausieren/fortsetzen"><span class="dot"></span><span class="lbl">Live</span></button>
+  <button class="btn" id="btnWrap" title="Zeilenumbruch">↵ Umbruch</button>
+  <button class="btn" id="btnCopy" title="Auswahl oder alle sichtbaren Einträge kopieren">⧉ Kopieren</button>
+  <div class="dropdown">
+    <button class="btn" id="btnDownload">⭳ Download ▾</button>
+    <div class="menu" id="downloadMenu">
+      <button data-format="txt">Text (.txt)</button>
+      <button data-format="csv">Tabelle (.csv)</button>
+      <button data-format="json">JSON (.json)</button>
+    </div>
+  </div>
+  <button class="btn" id="btnClear" title="Ansicht leeren (nur neue Einträge anzeigen)">⌫ Leeren</button>
+</section>
+
+<main class="content">
+  <div class="log" id="log" tabindex="0">
+    <div class="log-head">
+      <span class="c-time">Zeit</span><span class="c-level">Level</span><span class="c-src">Quelle</span><span class="c-msg">Nachricht</span>
+    </div>
+    <div class="load-more" id="loadMore" hidden><button class="btn small" id="btnMore">Ältere Einträge laden</button></div>
+    <div id="rows"></div>
+    <div class="empty" id="empty" hidden></div>
+  </div>
+  <button class="jump" id="jump" hidden>↓ <span id="jumpCount"></span> Neue Einträge</button>
+  <aside class="detail" id="detail" hidden>
+    <div class="detail-head">
+      <strong id="detailTitle"></strong>
+      <div>
+        <button class="btn small" id="detailCopy">⧉ Kopieren</button>
+        <button class="btn small" id="detailContext">Kontext anzeigen</button>
+        <button class="btn small ghost" id="detailClose">✕</button>
+      </div>
+    </div>
+    <pre id="detailBody"></pre>
+  </aside>
+</main>
+
+<footer class="status">
+  <span id="statusCount">–</span>
+  <span id="statusSel"></span>
+  <span class="spacer"></span>
+  <span id="statusConn" class="conn">verbinde…</span>
+  <span id="statusMcp"></span>
+</footer>
+
+<!-- Quellen verwalten -->
+<dialog id="dlgSettings" class="dialog">
+  <form method="dialog" class="dialog-inner">
+    <div class="dialog-head"><h2>Quellen verwalten</h2><button class="btn ghost icon" value="close">✕</button></div>
+    <p class="muted">Jede Anwendung bekommt einen eigenen Reiter. Pfade dürfen Platzhalter enthalten: <code>*</code>, <code>~</code>, <code>%APPDATA%</code>, <code>%LOCALAPPDATA%</code>, <code>$HOME</code>, <code>{LOGY}</code> (Logy-Konfigurationsordner).</p>
+    <div id="sourceList" class="source-list"></div>
+    <h3>Neue Anwendung</h3>
+    <div class="source-edit" id="newSource">
+      <label>Name <input name="name" placeholder="z.B. Discord"></label>
+      <label>Log-Pfade (einer pro Zeile)<textarea name="paths" rows="3" placeholder="%APPDATA%\discord\logs\*.log"></textarea></label>
+      <div class="row-actions">
+        <input type="color" name="color" value="#56b6c2" title="Farbe">
+        <button type="button" class="btn" data-act="test">Pfade testen</button>
+        <button type="button" class="btn primary" data-act="add">Hinzufügen</button>
+        <span class="test-result"></span>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<!-- KI-Agenten -->
+<dialog id="dlgAgent" class="dialog">
+  <form method="dialog" class="dialog-inner">
+    <div class="dialog-head"><h2>🤖 KI-Agenten anschließen</h2><button class="btn ghost icon" value="close">✕</button></div>
+    <p class="muted">Logy spricht das <b>Model Context Protocol (MCP)</b>. Verbundene Agenten können alle Funktionen selbst nutzen: Logs durchsuchen, filtern, exportieren, Fehler zusammenfassen und Quellen verwalten.</p>
+    <h3>HTTP (Logy muss laufen)</h3>
+    <div class="code"><code id="mcpUrl"></code><button type="button" class="btn small" data-copy="mcpUrl">⧉</button></div>
+    <h3>Claude Code</h3>
+    <div class="code"><code id="cfgClaudeCode"></code><button type="button" class="btn small" data-copy="cfgClaudeCode">⧉</button></div>
+    <h3>Claude Desktop / Cursor / andere (stdio)</h3>
+    <div class="code"><pre id="cfgStdio"></pre><button type="button" class="btn small" data-copy="cfgStdio">⧉</button></div>
+    <h3>Verfügbare Tools</h3>
+    <ul class="tools" id="toolList"></ul>
+  </form>
+</dialog>
+
+<!-- Kontext -->
+<dialog id="dlgContext" class="dialog wide">
+  <form method="dialog" class="dialog-inner">
+    <div class="dialog-head"><h2 id="contextTitle">Kontext</h2><button class="btn ghost icon" value="close">✕</button></div>
+    <div class="context" id="contextBody"></div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
