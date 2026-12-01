@@ -3,9 +3,20 @@ name: Build
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
+    tags: ["*"]
   pull_request:
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Bestehender Tag/Release, für den gebaut und hochgeladen wird (z.B. 0.1). Leer = nur bauen."
+        required: false
+        default: ""
+
+env:
+  # Tag, zu dem ein Release gebaut wird (leer = normaler Build)
+  RELEASE_TAG: ${{ github.event.inputs.tag || (github.event_name == 'release' && github.event.release.tag_name) || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || '' }}
 
 permissions:
   contents: write
@@ -38,6 +49,8 @@ jobs:
           - { name: linux-arm64, goos: linux,   goarch: arm64, file: logy }
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG || github.sha }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -45,8 +58,8 @@ jobs:
         id: ver
         shell: bash
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            echo "version=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           else
             echo "version=dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           fi
@@ -76,14 +89,14 @@ jobs:
           path: dist/${{ matrix.file }}
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.RELEASE_TAG != ''
         with:
           name: release-${{ matrix.name }}
           path: logy-${{ matrix.name }}.*
 
   release:
     name: GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event.inputs.tag != '' || github.event_name == 'release' || startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -93,5 +106,7 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
           files: logy-*
           generate_release_notes: true
+          fail_on_unmatched_files: true
