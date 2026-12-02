@@ -22,6 +22,7 @@ import (
 	"github.com/aquaxs1/logy/internal/collect"
 	"github.com/aquaxs1/logy/internal/config"
 	"github.com/aquaxs1/logy/internal/logs"
+	"github.com/aquaxs1/logy/internal/netmon"
 )
 
 //go:embed web
@@ -33,6 +34,7 @@ type Server struct {
 	Manager *collect.Manager
 	MCP     *agent.Server
 	Archive *archive.Archive
+	Net     *netmon.Monitor
 	Version string
 	Addr    string // e.g. 127.0.0.1:7878
 }
@@ -65,6 +67,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/fs", s.handleFS)
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", s.handlePutSettings)
+	mux.HandleFunc("GET /api/traffic", s.handleTraffic)
+	mux.HandleFunc("GET /api/modbuilder", s.handleModBuilder)
+	mux.HandleFunc("POST /api/modbuilder/install", s.handleModInstall)
+	mux.HandleFunc("POST /api/modbuilder/uninstall", s.handleModUninstall)
+	mux.HandleFunc("POST /api/modbuilder/target", s.handleModTarget)
+	mux.HandleFunc("GET /api/modbuilder/download", s.handleModDownload)
 	mux.HandleFunc("GET /api/archive", s.handleArchiveList)
 	mux.HandleFunc("DELETE /api/archive/{id}", s.handleArchiveDelete)
 

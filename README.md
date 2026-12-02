@@ -10,6 +10,8 @@ Logy ist eine Desktop-App mit eigenem Fenster, ohne Konsole und ohne Browser. Un
 
 - **Automatische App-Erkennung**: Jede geöffnete App bekommt einen eigenen Reiter mit ihrem Logo (aus der `.exe` bzw. dem Icon-Theme). Ein grüner Punkt zeigt, dass sie läuft. Ganz links steht „Alle“ (alles zusammen, zeitlich sortiert), daneben das System.
 - **Frische Logs bei jedem Start**: Die Live-Ansicht zeigt nur, was seit dem Öffnen von Logy passiert ist. Die vorherige Sitzung wandert beim Start ins **Archiv** und wird dort 30 Tage aufbewahrt (einstellbar). Ältere Zeilen, die beim Start schon in den Log-Dateien standen, landen dort als „Vor dem Start“. Archivierte Sitzungen lassen sich genauso durchsuchen, filtern, kopieren und herunterladen.
+- **Datenverkehr**: Zeigt, welche App gerade mit welchem Server verbunden ist (Hostname, IP, Port, Dienst, Dauer), dazu Download und Upload als Live-Diagramm. Das Öffnen und Trennen von Verbindungen landet zusätzlich im Reiter „Netzwerk“.
+- **Minecraft-Paket-Logger (Mod-Builder)**: Logy baut eine Fabric-Mod und installiert sie mit einem Klick. Sie schreibt jedes Paket zwischen Minecraft-Client und -Server lesbar mit (Chat, Logins, Kicks, Befehle …).
 - **Live**: Neue Zeilen erscheinen sofort, die Ansicht lässt sich pausieren.
 - **Suchen**: Volltext, optional als regulärer Ausdruck (`.*`) und mit Groß-/Kleinschreibung (`Aa`). Treffer werden hervorgehoben.
 - **Filtern**: nach Level (Fatal, Fehler, Warnung, Info, Debug, Trace; Doppelklick zeigt nur ein Level) und nach Zeitraum.
@@ -95,6 +97,47 @@ Pro Quelle werden die 5 neuesten passenden Dateien verfolgt.
 
 **Systemlogs:** Unter Windows liest Logy die Protokolle *System*, *Application* und *Setup*. *Security* kommt nur dazu, wenn Logy als Administrator läuft. Unter Linux kommen die Systemlogs aus `journalctl`, ersatzweise aus `/var/log/syslog` bzw. `/var/log/messages`.
 
+## Datenverkehr
+
+Der Button **Datenverkehr** zeigt alle offenen Netzwerkverbindungen, gruppiert nach App und mit App-Logo. Zu jeder Verbindung siehst du die Gegenstelle mit Hostname (Reverse-DNS), IP und Port, den Dienst (z.B. HTTPS oder Minecraft), das Protokoll (TCP/UDP) und wie lange sie schon besteht. Oben stehen Download und Upload pro Sekunde mit einem Diagramm der letzten 2 Minuten.
+
+- Logy sieht nur **Metadaten** (wer mit wem), keine Inhalte. Verschlüsselter Verkehr bleibt verschlüsselt.
+- Die Datenmenge wird für alle Netzwerkadapter zusammen gemessen. Pro App liefert Windows sie nur mit Administratorrechten.
+- UDP-Sockets werden nur für erkannte Apps angezeigt, sonst wäre die Liste voller System-Sockets.
+- Abschalten lässt sich die Überwachung unter Einstellungen → Allgemein.
+
+## Minecraft-Paket-Logger (Mod-Builder)
+
+Was Minecraft-Server und -Client austauschen, ist auf dem Netzwerk verschlüsselt und komprimiert. Deshalb liest die Logy-Mod die Pakete **im Spiel selbst** mit, nachdem sie entschlüsselt und dekodiert wurden.
+
+1. Klicke auf **Mod-Builder**.
+2. Wähle das Ziel. Logy findet den Standard-Launcher (`.minecraft`), Instanzen von Prism Launcher, MultiMC, CurseForge, Modrinth App und ATLauncher. Server-Ordner fügst du selbst hinzu.
+3. Die Minecraft-Version wird erkannt: **1.20.5 – 1.21.x** oder **26.x**.
+4. Wähle die Optionen: empfangene und/oder gesendete Pakete, Paketinhalt, häufige Pakete ausblenden (Bewegung, Chunks, Keep-Alive …), Statistik-Intervall und maximale Dateigröße.
+5. Klicke auf **Mod bauen & installieren**. Logy schreibt deine Einstellungen in die Mod, legt sie in den `mods`-Ordner (eine ältere Logy-Mod wird ersetzt) und richtet den passenden Reiter ein.
+
+Voraussetzung ist der **[Fabric Loader](https://fabricmc.net/use/)** auf dem Client, dem Server oder beiden; Fabric API wird nicht benötigt. Die Mod schreibt nach `logs/logy-packets.log`:
+
+```
+2026-12-02T20:37:59.123+01:00 INFO  [C→S] minecraft:chat  [message=Hallo Welt, …]
+2026-12-02T20:38:02.456+01:00 WARN  [S→C] minecraft:disconnect  [reason=…]
+2026-12-02T20:38:09.000+01:00 DEBUG [Statistik] Statistik 10s: 523 empfangen, 120 gesendet, 480 ausgeblendet. Häufigste: …
+```
+
+`S→C` heißt Server an Client, `C→S` Client an Server. Bei jedem Spielstart wird die Datei neu begonnen; die vorherige bleibt als `logy-packets.old.log` erhalten, frühere Sitzungen liegen außerdem im Logy-Archiv. Feineinstellungen sind auch nachträglich in `config/logy-packetlog.json` möglich, z.B. `include`/`exclude` mit Platzhaltern wie `*:move_*`.
+
+Der Quellcode der Mod liegt in `mod/`:
+
+```bash
+cd mod
+./gradlew build              # Minecraft 1.21.x
+./gradlew build -Pmc=26.1    # Minecraft 26.x
+```
+
+Zum Bauen wird Java 25 gebraucht. Die fertigen Jars landen in `mod/build/libs`. Für einen lokalen Logy-Build mit Mod kopierst du sie als `logy-packetlog-1.21.jar` bzw. `logy-packetlog-26.jar` nach `internal/modbuilder/mods/`.
+
+> Bitte nur auf eigenen Servern bzw. mit Einverständnis der Betreiber verwenden. Die Mod liest ausschließlich die Verbindung der eigenen Minecraft-Installation mit.
+
 ## KI-Agenten (MCP)
 
 Logy ist ein [Model Context Protocol](https://modelcontextprotocol.io) Server. Der Dialog „🤖 KI-Agenten“ in der Oberfläche zeigt die fertigen Konfigurationen an.
@@ -130,6 +173,8 @@ Läuft Logy bereits, leitet `logy mcp` alle Anfragen an diese Instanz weiter, so
 | `export_logs` | Export als txt/csv/json, als Antwort oder in eine Datei |
 | `find_log_files` | Pfadmuster testen |
 | `list_installed_apps` / `add_installed_app` | Installierte Apps auflisten und als Reiter hinzufügen |
+| `list_connections` | Aktuelle Netzwerkverbindungen pro App und Datenrate |
+| `list_minecraft_targets` / `install_packet_logger` | Minecraft-Installationen finden und den Paket-Logger installieren |
 | `add_source` / `update_source` / `remove_source` | Reiter verwalten (auch Pfade erkannter Apps korrigieren) |
 
 ## REST-API
@@ -145,6 +190,8 @@ Läuft Logy bereits, leitet `logy mcp` alle Anfragen an diese Instanz weiter, so
 | `GET /api/archive`, `DELETE /api/archive/{id}` | Archiv; alle Abfragen akzeptieren `&archive=<id>` |
 | `GET /api/installed`, `POST /api/installed/{id}` | Installierte Apps |
 | `GET /api/icons/{id}` | App-Logo |
+| `GET /api/traffic` | Verbindungen und Datenrate |
+| `GET /api/modbuilder`, `POST /api/modbuilder/install`, `GET /api/modbuilder/download` | Mod-Builder |
 | `GET/PUT /api/settings` | Aufbewahrung, App-Erkennung, Systemlogs |
 | `POST /mcp` | MCP (JSON-RPC 2.0) |
 

@@ -1,0 +1,18 @@
+{
+  "inbound": true,
+  "outbound": true,
+  "content": true,
+  "maxContentLength": 400,
+  "summarySeconds": 10,
+  "maxFileMB": 200,
+  "include": [],
+  "exclude": [
+    "*:keep_alive", "*:ping", "*:pong", "*:ping_request", "*:pong_response",
+    "*:move_player_*", "*:move_entity_*", "*:move_minecart_along_track", "*:set_entity_motion", "*:rotate_head",
+    "*:teleport_entity", "*:entity_position_sync", "*:set_entity_data", "*:update_attributes",
+    "*:level_chunk_with_light", "*:light_update", "*:forget_level_chunk", "*:chunk_batch_*", "*:chunks_biomes",
+    "*:set_time", "*:client_tick_end", "*:player_input", "*:player_loaded", "*:bundle_delimiter",
+    "*:section_blocks_update", "*:block_update", "*:sound", "*:sound_entity", "*:level_particles",
+    "*:set_equipment", "*:animate", "*:set_chunk_cache_center", "*:block_destruction"
+  ]
+}

@@ -25,14 +25,18 @@ type Source struct {
 
 // Config is the persisted configuration.
 type Config struct {
-	Version     int      `json:"version"`
-	Port        int      `json:"port"`
-	SystemLogs  bool     `json:"systemLogs"`
-	AutoDetect  bool     `json:"autoDetect"`
-	ArchiveDays int      `json:"archiveDays"`
-	MaxEntries  int      `json:"maxEntries"`
-	MaxFiles    int      `json:"maxFilesPerSource"`
-	Sources     []Source `json:"sources"`
+	Version     int  `json:"version"`
+	Port        int  `json:"port"`
+	SystemLogs  bool `json:"systemLogs"`
+	AutoDetect  bool `json:"autoDetect"`
+	ArchiveDays int  `json:"archiveDays"`
+	// NetworkOff disables the traffic monitor (connections per app).
+	NetworkOff bool `json:"networkMonitorOff,omitempty"`
+	// ServerDirs are Minecraft server folders known to the mod builder.
+	ServerDirs []string `json:"minecraftServerDirs,omitempty"`
+	MaxEntries int      `json:"maxEntries"`
+	MaxFiles   int      `json:"maxFilesPerSource"`
+	Sources    []Source `json:"sources"`
 }
 
 // DefaultPort is the port the web UI and agent API listen on.

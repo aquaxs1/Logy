@@ -1,0 +1,38 @@
+plugins {
+    // 1.21.x: verschleierter Spielcode -> mit Remapping; 26.x: unverschleiert -> ohne.
+    id 'net.fabricmc.fabric-loom-remap' version '1.19.7' apply false
+    id 'net.fabricmc.fabric-loom' version '1.19.7' apply false
+}
+
+def mc = project.property('mc').toString()
+// Ab Minecraft 26.1 ist der Spielcode nicht mehr verschleiert.
+def unobfuscated = !mc.startsWith('1.')
+apply plugin: unobfuscated ? 'net.fabricmc.fabric-loom' : 'net.fabricmc.fabric-loom-remap'
+
+version = "${project.mod_version}+mc${mc}"
+group = 'dev.logy'
+base { archivesName = 'logy-packetlog' }
+
+repositories { mavenCentral() }
+
+dependencies {
+    minecraft "com.mojang:minecraft:${mc}"
+    if (unobfuscated) {
+        implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    } else {
+        mappings loom.officialMojangMappings()
+        modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    }
+}
+
+processResources {
+    def range = unobfuscated ? ">=26.1" : ">=1.20.5 <26"
+    inputs.property 'version', project.version
+    inputs.property 'range', range
+    filesMatching('fabric.mod.json') {
+        expand version: project.mod_version, mcrange: range
+    }
+}
+
+tasks.withType(JavaCompile).configureEach { it.options.release = 21 }
+java { sourceCompatibility = JavaVersion.VERSION_21; targetCompatibility = JavaVersion.VERSION_21 }

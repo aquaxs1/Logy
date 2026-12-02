@@ -65,8 +65,8 @@ type Known struct {
 // Catalog of applications with known log locations.
 var Catalog = []Known{
 	{ID: "minecraft", Name: "Minecraft", Exes: []string{"javaw", "java", "minecraft", "minecraftlauncher"}, TitleMatch: "minecraft",
-		Windows: []string{`%APPDATA%\.minecraft\logs\latest.log`, `%APPDATA%\.minecraft\logs\debug.log`},
-		Linux:   []string{`~/.minecraft/logs/latest.log`, `~/.minecraft/logs/debug.log`}},
+		Windows: []string{`%APPDATA%\.minecraft\logs\latest.log`, `%APPDATA%\.minecraft\logs\debug.log`, `%APPDATA%\.minecraft\logs\logy-packets.log`},
+		Linux:   []string{`~/.minecraft/logs/latest.log`, `~/.minecraft/logs/debug.log`, `~/.minecraft/logs/logy-packets.log`}},
 	{ID: "roblox", Name: "Roblox", Exes: []string{"robloxplayerbeta", "robloxstudiobeta", "robloxplayerlauncher", "sober", "org-vinegarhq-sober"},
 		Windows: []string{`%LOCALAPPDATA%\Roblox\logs\*.log`},
 		Linux:   []string{`~/.var/app/org.vinegarhq.Sober/data/sober/appData/logs/*.log`, `~/.local/share/vinegar/logs/*.log`}},

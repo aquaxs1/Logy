@@ -14,6 +14,8 @@
   <div class="brand"><img src="logo.svg" alt="" width="26" height="26"><span>Logy</span></div>
   <nav class="tabs" id="tabs" role="tablist"></nav>
   <div class="top-actions">
+    <button class="btn ghost" id="btnTraffic" title="Netzwerkverbindungen und Datenverkehr"><svg class="i"><use href="#i-activity"/></svg><span class="lbl">Datenverkehr</span></button>
+    <button class="btn ghost" id="btnModBuilder" title="Minecraft-Paket-Logger bauen und installieren"><svg class="i"><use href="#i-blocks"/></svg><span class="lbl">Mod-Builder</span></button>
     <button class="btn ghost" id="btnArchive" title="Archiv früherer Sitzungen"><svg class="i"><use href="#i-archive"/></svg><span class="lbl">Archiv</span></button>
     <button class="btn ghost" id="btnAgent" title="KI-Agenten verbinden"><svg class="i"><use href="#i-bot"/></svg><span class="lbl">KI-Agenten</span></button>
     <button class="btn ghost icon" id="btnTheme" title="Hell/Dunkel"><svg class="i"><use href="#i-moon"/></svg></button>
@@ -64,6 +66,24 @@
   <button data-format="csv"><svg class="i"><use href="#i-file"/></svg>Tabelle <span class="muted">.csv</span></button>
   <button data-format="json"><svg class="i"><use href="#i-file"/></svg>JSON <span class="muted">.json</span></button>
 </div>
+
+<section class="traffic" id="trafficView" hidden>
+  <div class="traffic-head">
+    <div class="tcard rx"><span class="tl"><svg class="i"><use href="#i-arrow-down"/></svg>Download</span><b id="tRx">–</b><small id="tRxTotal"></small></div>
+    <div class="tcard tx"><span class="tl"><svg class="i"><use href="#i-arrow-up"/></svg>Upload</span><b id="tTx">–</b><small id="tTxTotal"></small></div>
+    <div class="tcard"><span class="tl"><svg class="i"><use href="#i-plug"/></svg>Verbindungen</span><b id="tConns">–</b><small id="tApps"></small></div>
+    <div class="chart-wrap"><canvas id="tChart"></canvas><div class="legend"><span class="rx">Download</span><span class="tx">Upload</span><span class="muted">letzte 2 Minuten</span></div></div>
+  </div>
+  <div class="traffic-bar">
+    <div class="search"><svg class="i muted"><use href="#i-search"/></svg><input id="tFilter" type="search" placeholder="App, Host, IP oder Port filtern…"></div>
+    <label class="switch small"><input type="checkbox" id="tOnlyApps"><span>Nur erkannte Apps</span></label>
+    <span class="spacer"></span>
+    <button class="btn small" id="tHistory"><svg class="i"><use href="#i-history"/></svg>Verlauf im Reiter „Netzwerk“</button>
+    <button class="btn small primary" id="tBack"><svg class="i"><use href="#i-scroll-text"/></svg>Zurück zu den Logs</button>
+  </div>
+  <div class="traffic-list" id="tList"></div>
+  <p class="muted small traffic-note">Logy zeigt, welche App mit welchem Server verbunden ist – nicht die Inhalte. Die Datenmenge wird für alle Netzwerkadapter zusammen gemessen. Bei Minecraft siehst du die Pakete selbst mit dem <a href="#" id="tModLink">Paket-Logger aus dem Mod-Builder</a>.</p>
+</section>
 
 <main class="content">
   <div class="log" id="log" tabindex="0">
@@ -120,6 +140,7 @@
           <small class="muted">Bei jedem Start wird die vorherige Sitzung ins Archiv verschoben und dort so lange aufbewahrt.</small></label>
         <label class="switch"><input type="checkbox" id="setAutoDetect"><span>Geöffnete Apps automatisch erkennen</span></label>
         <label class="switch"><input type="checkbox" id="setSystemLogs"><span id="setSystemLabel">Systemprotokolle sammeln</span></label>
+        <label class="switch"><input type="checkbox" id="setNetwork"><span>Netzwerkverbindungen überwachen (Datenverkehr)</span></label>
         <div class="row-actions"><button class="btn primary" id="btnSaveSettings"><svg class="i"><use href="#i-check"/></svg>Speichern</button><span class="muted" id="settingsMsg"></span></div>
         <p class="muted small">Konfiguration: <code id="cfgPath"></code></p>
       </section>
@@ -166,6 +187,43 @@
     <div class="dialog-head"><h2><svg class="i"><use href="#i-archive"/></svg>Archiv</h2><button class="btn ghost icon" data-close><svg class="i"><use href="#i-x"/></svg></button></div>
     <p class="muted" id="archiveNote"></p>
     <div class="archive-list" id="archiveList"></div>
+  </div>
+</dialog>
+
+<!-- Mod-Builder -->
+<dialog id="dlgMod" class="dialog wide">
+  <div class="dialog-inner">
+    <div class="dialog-head"><h2><svg class="i"><use href="#i-blocks"/></svg>Mod-Builder · Minecraft-Paket-Logger</h2><button class="btn ghost icon" data-close><svg class="i"><use href="#i-x"/></svg></button></div>
+    <p class="muted">Logy baut eine <b>Fabric-Mod</b>, die jedes Paket zwischen Minecraft-Client und -Server lesbar mitschreibt (vor der Verschlüsselung) – Chat, Logins, Kicks, Inventar, Befehle … Die Mod schreibt nach <code>logs/logy-packets.log</code>, Logy zeigt das automatisch an. Benötigt den <b>Fabric Loader</b> (fabricmc.net/use) – auf dem Client, dem Server oder beiden.</p>
+    <div class="mod-grid">
+      <section>
+        <h3><span class="step">1</span>Wo installieren?</h3>
+        <div class="mod-targets" id="modTargets"></div>
+        <div class="row-actions">
+          <button class="btn small" id="modAddServer"><svg class="i"><use href="#i-server"/></svg>Server-Ordner hinzufügen…</button>
+          <button class="btn small" id="modAddFolder"><svg class="i"><use href="#i-folder-open"/></svg>Anderen Minecraft-Ordner…</button>
+        </div>
+      </section>
+      <section>
+        <h3><span class="step">2</span>Minecraft-Version</h3>
+        <div class="mod-variants" id="modVariants"></div>
+        <h3><span class="step">3</span>Was soll geloggt werden?</h3>
+        <label class="switch"><input type="checkbox" id="modIn" checked><span>Empfangene Pakete</span></label>
+        <label class="switch"><input type="checkbox" id="modOut" checked><span>Gesendete Pakete</span></label>
+        <label class="switch"><input type="checkbox" id="modContent" checked><span>Paketinhalt mitschreiben (z.B. Chat-Text, Koordinaten)</span></label>
+        <label class="switch"><input type="checkbox" id="modFilter" checked><span>Sehr häufige Pakete ausblenden (Bewegung, Chunks, Keep-Alive, Sounds …)</span></label>
+        <div class="inline field-row"><span>Statistik alle</span><input type="number" id="modSummary" min="0" max="3600" value="10"><span>Sekunden (0 = aus)</span></div>
+        <div class="inline field-row"><span>Höchstens</span><input type="number" id="modMax" min="1" max="10000" value="200"><span>MB pro Sitzung</span></div>
+      </section>
+    </div>
+    <div class="row-actions end">
+      <span class="muted" id="modInfo"></span>
+      <span class="spacer"></span>
+      <button class="btn danger" id="modUninstall" hidden><svg class="i"><use href="#i-trash-2"/></svg>Deinstallieren</button>
+      <button class="btn" id="modDownload"><svg class="i"><use href="#i-download"/></svg>Nur herunterladen</button>
+      <button class="btn primary" id="modInstall"><svg class="i"><use href="#i-hammer"/></svg>Mod bauen &amp; installieren</button>
+    </div>
+    <div class="mod-result" id="modResult" hidden></div>
   </div>
 </dialog>
 

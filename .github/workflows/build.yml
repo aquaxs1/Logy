@@ -40,9 +40,40 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
+  mod:
+    name: Minecraft-Mod ${{ matrix.variant }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { variant: "1.21", mc: "1.21.1" }
+          - { variant: "26", mc: "26.1" }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG || github.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Mod bauen (Fabric, Minecraft ${{ matrix.mc }})
+        working-directory: mod
+        run: ./gradlew build -Pmc=${{ matrix.mc }} --no-daemon
+      - name: Umbenennen
+        run: |
+          mkdir -p out
+          cp mod/build/libs/logy-packetlog-*+mc${{ matrix.mc }}.jar out/logy-packetlog-${{ matrix.variant }}.jar
+          unzip -l out/*.jar | grep -q fabric.mod.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mod-${{ matrix.variant }}
+          path: out/*.jar
+          if-no-files-found: error
+
   build:
     name: Build ${{ matrix.name }}
-    needs: test
+    needs: [test, mod]
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
@@ -70,6 +101,12 @@ jobs:
       - name: GTK/WebKit installieren
         if: matrix.goos == 'linux'
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Minecraft-Mods einbetten
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mod-*
+          merge-multiple: true
+          path: internal/modbuilder/mods
       - name: Version bestimmen
         id: ver
         shell: bash
@@ -131,6 +168,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mod-*
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:

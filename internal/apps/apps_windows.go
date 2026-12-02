@@ -384,3 +384,14 @@ func dibits(hbm uintptr, w, h int) []byte {
 	procReleaseDC.Call(0, dc)
 	return buf
 }
+
+// DisplayName returns a readable name for an executable (file description).
+func DisplayName(exe string) string {
+	if exe == "" {
+		return ""
+	}
+	if n, _ := versionInfo(exe); n != "" {
+		return n
+	}
+	return strings.TrimSuffix(filepath.Base(exe), filepath.Ext(exe))
+}

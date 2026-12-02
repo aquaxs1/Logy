@@ -28,7 +28,11 @@ const (
 	KindSystem = "system" // OS logs
 	KindAuto   = "auto"   // detected running application
 	KindManual = "manual" // added by the user (app, folder or files)
+	KindNet    = "network"
 )
+
+// NetworkSourceID is the tab with connection events (see netmon).
+const NetworkSourceID = "network"
 
 // SourceInfo describes a source (tab) for the UI and agents.
 type SourceInfo struct {
@@ -95,6 +99,9 @@ type Manager struct {
 	ctx  context.Context
 	srcs map[string]*runtimeSource
 
+	exeMu  sync.Mutex
+	exeIDs map[string]string // lower-case exe path -> source id of detected apps
+
 	instMu    sync.Mutex
 	installed []apps.Installed
 	instTime  time.Time
@@ -122,6 +129,9 @@ func (m *Manager) Start(ctx context.Context) {
 	if m.cfg.SystemLogs {
 		m.startSystemLocked()
 	}
+	if !m.cfg.NetworkOff {
+		m.addNetworkLocked()
+	}
 	for _, s := range m.cfg.Sources {
 		m.addManualLocked(s)
 	}
@@ -137,6 +147,11 @@ func (m *Manager) startSystemLocked() {
 	m.srcs[SystemSourceID] = &runtimeSource{cancel: cancel, info: SourceInfo{
 		ID: SystemSourceID, Name: SystemSourceName(), Kind: KindSystem, Enabled: true, Running: true, Available: true, Color: "#3b82f6"}}
 	go runSystem(sctx, m.sink)
+}
+
+func (m *Manager) addNetworkLocked() {
+	m.srcs[NetworkSourceID] = &runtimeSource{info: SourceInfo{ID: NetworkSourceID, Name: "Netzwerk", Kind: KindNet,
+		Enabled: true, Running: true, Available: true, Color: "#14b8a6"}}
 }
 
 func (m *Manager) addManualLocked(s config.Source) {
@@ -206,6 +221,7 @@ func (m *Manager) detect() {
 		if r := m.manualForLocked(id, exeKey); r != nil {
 			r.info.Running, r.lastSeen = true, now
 			m.mu.Unlock()
+			m.rememberExe(p.Exe, r.info.ID)
 			seen[r.info.ID] = true
 			continue
 		}
@@ -228,6 +244,7 @@ func (m *Manager) detect() {
 			}
 		}
 		m.cacheIcon(id, p.IconSrc)
+		m.rememberExe(p.Exe, id)
 
 		m.mu.Lock()
 		r = m.srcs[id]
@@ -249,7 +266,7 @@ func (m *Manager) detect() {
 	stats := m.store.Stats()
 	m.mu.Lock()
 	for id, r := range m.srcs {
-		if r.info.Kind == KindSystem || seen[id] {
+		if r.info.Kind == KindSystem || r.info.Kind == KindNet || seen[id] {
 			continue
 		}
 		if r.info.Running && now.Sub(r.lastSeen) > 8*time.Second {
@@ -265,6 +282,68 @@ func (m *Manager) detect() {
 		}
 	}
 	m.mu.Unlock()
+}
+
+func (m *Manager) rememberExe(exe, id string) {
+	if exe == "" {
+		return
+	}
+	m.exeMu.Lock()
+	if m.exeIDs == nil {
+		m.exeIDs = map[string]string{}
+	}
+	m.exeIDs[strings.ToLower(exe)] = id
+	m.exeMu.Unlock()
+}
+
+// AppForExe maps a process to the tab of a detected app (for the traffic view).
+func (m *Manager) AppForExe(pid int, exe string) (id, name string) {
+	m.exeMu.Lock()
+	id = m.exeIDs[strings.ToLower(exe)]
+	m.exeMu.Unlock()
+	if id != "" {
+		m.mu.Lock()
+		if r := m.srcs[id]; r != nil {
+			name = r.info.Name
+		}
+		m.mu.Unlock()
+		if name != "" {
+			return id, name
+		}
+		id = ""
+	}
+	return "", apps.DisplayName(exe)
+}
+
+// EnsureSource adds a manual source unless one with the same first path exists.
+func (m *Manager) EnsureSource(name string, paths []string) (config.Source, bool, error) {
+	m.mu.Lock()
+	for _, s := range m.cfg.Sources {
+		for _, p := range s.Paths {
+			for _, q := range paths {
+				if strings.EqualFold(filepath.Clean(p), filepath.Clean(q)) {
+					m.mu.Unlock()
+					return s, false, nil
+				}
+			}
+		}
+	}
+	m.mu.Unlock()
+	s, err := m.AddSource(config.Source{Name: name, Paths: paths})
+	return s, err == nil, err
+}
+
+// AddServerDir remembers a Minecraft server folder for the mod builder.
+func (m *Manager) AddServerDir(dir string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, d := range m.cfg.ServerDirs {
+		if strings.EqualFold(d, dir) {
+			return
+		}
+	}
+	m.cfg.ServerDirs = append(m.cfg.ServerDirs, dir)
+	_ = m.saveLocked()
 }
 
 func (m *Manager) manualForLocked(id, exeKey string) *runtimeSource {
@@ -326,7 +405,7 @@ func (m *Manager) Sources() []SourceInfo {
 	m.mu.Unlock()
 	for i := range list {
 		s := &list[i]
-		if s.Kind != KindSystem {
+		if s.Kind != KindSystem && s.Kind != KindNet {
 			s.ResolvedFiles = ResolvePaths(s.Paths, maxFiles)
 			s.Available = len(s.ResolvedFiles) > 0
 		}
@@ -339,14 +418,16 @@ func (m *Manager) Sources() []SourceInfo {
 		switch {
 		case s.Kind == KindSystem:
 			return 0
-		case s.Running && s.Available:
+		case s.Kind == KindNet:
 			return 1
-		case s.Running:
+		case s.Running && s.Available:
 			return 2
-		case s.Entries > 0:
+		case s.Running:
 			return 3
-		default:
+		case s.Entries > 0:
 			return 4
+		default:
+			return 5
 		}
 	}
 	sort.SliceStable(list, func(i, j int) bool {
@@ -480,15 +561,16 @@ func (m *Manager) RemoveSource(id string) error {
 
 // Settings are the user-changeable general options.
 type Settings struct {
-	ArchiveDays int  `json:"archiveDays"`
-	SystemLogs  bool `json:"systemLogs"`
-	AutoDetect  bool `json:"autoDetect"`
+	ArchiveDays    int  `json:"archiveDays"`
+	SystemLogs     bool `json:"systemLogs"`
+	AutoDetect     bool `json:"autoDetect"`
+	NetworkMonitor bool `json:"networkMonitor"`
 }
 
 // Settings returns the general options.
 func (m *Manager) Settings() Settings {
 	c := m.Config()
-	return Settings{ArchiveDays: c.ArchiveDays, SystemLogs: c.SystemLogs, AutoDetect: c.AutoDetect}
+	return Settings{ArchiveDays: c.ArchiveDays, SystemLogs: c.SystemLogs, AutoDetect: c.AutoDetect, NetworkMonitor: !c.NetworkOff}
 }
 
 // SetSettings changes the general options and applies them immediately.
@@ -499,6 +581,14 @@ func (m *Manager) SetSettings(s Settings) (Settings, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.cfg.ArchiveDays, m.cfg.AutoDetect = s.ArchiveDays, s.AutoDetect
+	if m.cfg.NetworkOff == s.NetworkMonitor {
+		m.cfg.NetworkOff = !s.NetworkMonitor
+		if s.NetworkMonitor {
+			m.addNetworkLocked()
+		} else {
+			delete(m.srcs, NetworkSourceID)
+		}
+	}
 	if s.SystemLogs != m.cfg.SystemLogs {
 		m.cfg.SystemLogs = s.SystemLogs
 		if s.SystemLogs {

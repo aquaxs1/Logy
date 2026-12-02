@@ -338,3 +338,11 @@ func readIcon(path string) ([]byte, string, error) {
 	b, err := os.ReadFile(path)
 	return b, ct, err
 }
+
+// DisplayName returns a readable name for an executable.
+func DisplayName(exe string) string {
+	if exe == "" {
+		return ""
+	}
+	return filepath.Base(exe)
+}

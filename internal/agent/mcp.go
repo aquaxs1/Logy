@@ -17,6 +17,8 @@ import (
 	"github.com/aquaxs1/logy/internal/collect"
 	"github.com/aquaxs1/logy/internal/config"
 	"github.com/aquaxs1/logy/internal/logs"
+	"github.com/aquaxs1/logy/internal/modbuilder"
+	"github.com/aquaxs1/logy/internal/netmon"
 )
 
 // ProtocolVersions supported by this server, newest first.
@@ -27,6 +29,7 @@ type Server struct {
 	Store   *logs.Store
 	Manager *collect.Manager
 	Archive *archive.Archive
+	Net     *netmon.Monitor
 	Version string
 }
 
@@ -197,6 +200,17 @@ func toolDefs() []toolDef {
 		{Name: "list_archives", Title: "Archiv auflisten", Annotations: readOnly(),
 			Description: "Listet archivierte Sitzungen (kind=session: was während eines Logy-Laufs gesammelt wurde; kind=before: ältere Zeilen, die beim Start schon in den Dateien standen). Die ID kann bei query_logs, summarize_problems, export_logs als archive übergeben werden.",
 			InputSchema: obj(map[string]any{})},
+		{Name: "list_connections", Title: "Netzwerkverbindungen", Annotations: readOnly(),
+			Description: "Aktuelle Netzwerkverbindungen pro App (Gegenstelle, Hostname, Port, Dienst, Dauer) sowie Download/Upload pro Sekunde. Nur Metadaten, keine Inhalte. Verbindungs-Ereignisse stehen außerdem in der Quelle 'network'.",
+			InputSchema: obj(map[string]any{"app": str("Optional: nur Verbindungen von Apps, deren Name dies enthält.")})},
+		{Name: "list_minecraft_targets", Title: "Minecraft-Installationen", Annotations: readOnly(),
+			Description: "Findet Minecraft-Installationen, Launcher-Instanzen und bekannte Server mit Version, Mod-Loader und ob der Logy-Paket-Logger installiert ist.",
+			InputSchema: obj(map[string]any{})},
+		{Name: "install_packet_logger", Title: "Minecraft-Paket-Logger installieren",
+			Description: "Baut den Logy-Paket-Logger (Fabric-Mod) und installiert ihn in einen Minecraft-Ordner (Client, Instanz oder Server). Danach erscheinen alle Pakete zwischen Client und Server lesbar in Logy (Datei logs/logy-packets.log). Erfordert Fabric Loader. Nur auf Wunsch des Nutzers verwenden.",
+			InputSchema: obj(map[string]any{"dir": str("Minecraft-Ordner (aus list_minecraft_targets oder ein Server-Ordner)."),
+				"kind": str("client, instance oder server."), "variant": str("\"1.21\" (1.20.5–1.21.x) oder \"26\" (26.x). Ohne Angabe automatisch."),
+				"content": boolean("Paketinhalte mitloggen (Standard true)."), "all_packets": boolean("Auch sehr häufige Pakete (Bewegung, Chunks) loggen (Standard false).")}, "dir")},
 		{Name: "list_installed_apps", Title: "Installierte Apps", Annotations: readOnly(),
 			Description: "Listet am Computer installierte Anwendungen (für add_installed_app).",
 			InputSchema: obj(map[string]any{"search": str("Optionaler Suchtext im Namen.")})},
@@ -289,6 +303,86 @@ func (s *Server) CallTool(name string, args json.RawMessage) (string, error) {
 			return "[]", nil
 		}
 		return jsonText(s.Archive.List()), nil
+
+	case "list_connections":
+		if s.Net == nil {
+			return "Netzwerkmonitor nicht verfügbar.", nil
+		}
+		var a struct {
+			App string `json:"app"`
+		}
+		_ = json.Unmarshal(args, &a)
+		snap := s.Net.Snapshot()
+		var b strings.Builder
+		if n := len(snap.Rates); n > 0 {
+			r := snap.Rates[n-1]
+			fmt.Fprintf(&b, "Aktuell: ↓ %s/s, ↑ %s/s. Seit Start: ↓ %s, ↑ %s.\n", bytesH(r.Rx), bytesH(r.Tx), bytesH(snap.TotalRx), bytesH(snap.TotalTx))
+		}
+		count := 0
+		for _, c := range snap.Conns {
+			if a.App != "" && !strings.Contains(strings.ToLower(c.AppName), strings.ToLower(a.App)) {
+				continue
+			}
+			count++
+			target := c.Remote
+			if c.Host != "" {
+				target = c.Host + " (" + c.Remote + ")"
+			}
+			if target == "" {
+				target = "lokal " + c.Local
+			}
+			fmt.Fprintf(&b, "- %s [PID %d]: %s %s %s%s, seit %s\n", c.AppName, c.PID, c.Proto, target, c.State,
+				map[bool]string{true: " · " + c.Service, false: ""}[c.Service != ""], c.Since.Local().Format("15:04:05"))
+		}
+		fmt.Fprintf(&b, "%d Verbindungen.\n", count)
+		return b.String(), nil
+
+	case "list_minecraft_targets":
+		return jsonText(map[string]any{"variants": modbuilder.Variants(), "targets": modbuilder.Targets(s.Manager.Config().ServerDirs)}), nil
+
+	case "install_packet_logger":
+		var a struct {
+			Dir        string `json:"dir"`
+			Kind       string `json:"kind"`
+			Variant    string `json:"variant"`
+			Content    *bool  `json:"content"`
+			AllPackets bool   `json:"all_packets"`
+		}
+		if err := json.Unmarshal(args, &a); err != nil {
+			return "", err
+		}
+		opt := modbuilder.DefaultOptions()
+		if a.Content != nil {
+			opt.Content = *a.Content
+		}
+		if a.AllPackets {
+			opt.Exclude = nil
+		}
+		if a.Variant == "" {
+			for _, t := range modbuilder.Targets(append(s.Manager.Config().ServerDirs, a.Dir)) {
+				if strings.EqualFold(t.Dir, a.Dir) {
+					a.Variant = t.Variant
+					if a.Kind == "" {
+						a.Kind = t.Kind
+					}
+				}
+			}
+		}
+		if a.Variant == "" {
+			return "", fmt.Errorf("Minecraft-Version unbekannt – bitte variant angeben (\"1.21\" oder \"26\")")
+		}
+		jar, logPath, err := modbuilder.Install(a.Dir, a.Variant, opt)
+		if err != nil {
+			return "", err
+		}
+		if a.Kind == "server" {
+			s.Manager.AddServerDir(a.Dir)
+		}
+		paths := []string{filepath.Join(a.Dir, "logs", "latest.log"), logPath}
+		if _, _, err := s.Manager.EnsureSource("Minecraft · "+filepath.Base(a.Dir), paths); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Installiert: %s\nPakete werden nach %s geschrieben, sobald Minecraft (mit Fabric Loader) startet.", jar, logPath), nil
 
 	case "list_installed_apps":
 		var a struct {
@@ -599,6 +693,18 @@ func summarize(entries []logs.Entry, top int, since string) string {
 			g.First.Local().Format("02.01. 15:04:05"), g.Last.Local().Format("02.01. 15:04:05"), g.ExampleID, ex)
 	}
 	return b.String()
+}
+
+func bytesH(n uint64) string {
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.0f KB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%d B", n)
 }
 
 func jsonText(v any) string {

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "logy-packetlog",
+  "version": "${version}",
+  "name": "Logy Packet Logger",
+  "description": "Schreibt den Datenverkehr zwischen Minecraft-Client und -Server lesbar in logs/logy-packets.log, damit Logy ihn anzeigen kann.",
+  "authors": ["Logy"],
+  "contact": { "sources": "https://github.com/aquaxs1/Logy" },
+  "license": "MIT",
+  "icon": "assets/logy-packetlog/icon.png",
+  "environment": "*",
+  "entrypoints": {},
+  "mixins": ["logy-packetlog.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "${mcrange}",
+    "java": ">=21"
+  }
+}

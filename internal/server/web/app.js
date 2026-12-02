@@ -77,6 +77,7 @@ function archiveParam(p) { if (state.archive) p.set("archive", state.archive.id)
 function srcIconHTML(s, cls = "") {
   const fallback = s.kind === "system" ? (state.info && state.info.platform === "windows" ? "monitor" : "terminal")
     : s.kind === "manual" && !s.exe ? "folder" : "app-window";
+  if (s.kind === "network") return icon("activity", cls);
   if (s.kind === "system" || s.hasIcon === false) return icon(fallback, cls);
   return `<img class="${cls}" src="/api/icons/${encodeURIComponent(s.id)}" alt="" loading="lazy" onerror="this.outerHTML='${icon(fallback, cls).replace(/"/g, "&quot;")}'">`;
 }
@@ -163,7 +164,7 @@ function renderTabs() {
     const id = s ? s.id : "all";
     const st = id === "all" ? sumStats() : state.stats[id];
     const errs = st ? (st.byLevel.error || 0) + (st.byLevel.fatal || 0) : 0;
-    const dim = s && !state.archive && s.kind !== "system" && (!s.running || !s.available) && !(st && st.total);
+    const dim = s && !state.archive && s.kind !== "system" && s.kind !== "network" && (!s.running || !s.available) && !(st && st.total);
     b.className = "tab" + (state.active === id ? " active" : "") + (dim ? " dim" : "");
     b.setAttribute("role", "tab");
     const ico = s ? `<span class="ico">${srcIconHTML(s)}${!state.archive && s.running && s.kind !== "system" ? '<span class="run" title="läuft"></span>' : ""}</span>`
@@ -172,7 +173,7 @@ function renderTabs() {
       (st && st.total ? `<span class="cnt">${num(st.total)}</span>` : "") +
       (errs ? `<span class="err" title="Fehler">${errs > 999 ? "999+" : errs}</span>` : "");
     if (s) {
-      b.title = s.kind === "system" ? "Systemprotokolle"
+      b.title = s.kind === "system" ? "Systemprotokolle" : s.kind === "network" ? "Netzwerkverbindungen (geöffnet/getrennt)"
         : state.archive ? s.name
         : (s.available ? (s.running ? "läuft · " : "beendet · ") + s.resolvedFiles.join("\n") : "Keine Log-Dateien gefunden – in den Einstellungen anpassen");
     }
@@ -191,6 +192,7 @@ function renderTabs() {
 }
 
 function selectTab(id) {
+  if (!$("trafficView").hidden) closeTraffic();
   if (id !== "all" && !allSources().some((s) => s.id === id)) id = "all";
   state.active = id;
   if (!state.archive) store.set("active", id);
@@ -243,6 +245,7 @@ function emptyState() {
   const filtered = state.search || state.levels.size !== LEVELS.length || state.range;
   if (filtered) return { ic: "search", title: "Keine Treffer", text: "Für die aktuelle Suche bzw. die Filter gibt es keine Einträge." };
   if (state.archive) return { ic: "archive", title: "Keine Einträge", text: "Diese archivierte Sitzung enthält für die Auswahl keine Einträge." };
+  if (src && src.kind === "network") return { ic: "activity", title: "Noch keine Verbindungsereignisse", text: "Hier erscheint, wann eine App eine Verbindung öffnet oder trennt.", actions: [["activity", "Datenverkehr anzeigen", openTraffic]] };
   if (src && src.kind !== "system" && !src.available) {
     return {
       ic: "folder-search", title: `Keine Log-Dateien für „${src.name}“ gefunden`,
@@ -606,7 +609,7 @@ function renderSourceList() {
   const open = new Set([...el.querySelectorAll(".src.open")].map((x) => x.dataset.id));
   el.innerHTML = "";
   for (const s of state.sources) {
-    if (s.kind === "system") continue;
+    if (s.kind === "system" || s.kind === "network") continue;
     const div = document.createElement("div");
     div.className = "src" + (open.has(s.id) ? " open" : "");
     div.dataset.id = s.id;
@@ -662,6 +665,7 @@ async function loadSettings() {
   $("setArchiveDays").value = s.archiveDays;
   $("setAutoDetect").checked = s.autoDetect;
   $("setSystemLogs").checked = s.systemLogs;
+  $("setNetwork").checked = s.networkMonitor;
   $("setSystemLabel").textContent = state.info.platform === "windows" ? "Windows-Ereignisprotokolle sammeln" : "Systemprotokolle (journald/syslog) sammeln";
   $("cfgPath").textContent = state.info.configPath;
   $("settingsMsg").textContent = "";
@@ -670,7 +674,8 @@ async function loadSettings() {
 async function saveSettings() {
   try {
     const s = await api("/api/settings", { method: "PUT", body: JSON.stringify({
-      archiveDays: +$("setArchiveDays").value, autoDetect: $("setAutoDetect").checked, systemLogs: $("setSystemLogs").checked }) });
+      archiveDays: +$("setArchiveDays").value, autoDetect: $("setAutoDetect").checked, systemLogs: $("setSystemLogs").checked,
+      networkMonitor: $("setNetwork").checked }) });
     state.info.archiveDays = s.archiveDays;
     $("settingsMsg").textContent = "Gespeichert.";
     refreshSources();
@@ -726,6 +731,229 @@ async function pickInstalled(a) {
     d.querySelector('[data-a="files"]').onclick = async () => { const p = await pickPaths("files", `Logs für „${a.name}“`); if (p) add(p); };
   }
   d.querySelector('[data-a="folder"]').onclick = async () => { const p = await pickPaths("folder", `Logs für „${a.name}“`); if (p) add(p); };
+}
+
+
+// ---------- traffic ("Datenverkehr") ----------
+let trafficTimer = null;
+const closedGroups = new Set();
+function fmtRate(n) {
+  if (n >= 1 << 20) return (n / (1 << 20)).toFixed(1) + " MB/s";
+  if (n >= 1 << 10) return (n / (1 << 10)).toFixed(n >= 100 << 10 ? 0 : 1) + " KB/s";
+  return n + " B/s";
+}
+function fmtBytes(n) {
+  if (n >= 1 << 30) return (n / (1 << 30)).toFixed(2) + " GB";
+  if (n >= 1 << 20) return (n / (1 << 20)).toFixed(1) + " MB";
+  return Math.round(n / 1024) + " KB";
+}
+function fmtAge(iso) {
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (s < 60) return s + " s";
+  if (s < 3600) return Math.floor(s / 60) + " min";
+  return Math.floor(s / 3600) + " h " + Math.floor((s % 3600) / 60) + " min";
+}
+
+function openTraffic() {
+  if (state.archive) leaveArchive();
+  $("trafficView").hidden = false;
+  document.querySelector(".toolbar").hidden = true;
+  document.querySelector(".content").hidden = true;
+  $("btnTraffic").classList.add("on");
+  refreshTraffic();
+  clearInterval(trafficTimer);
+  trafficTimer = setInterval(refreshTraffic, 2000);
+}
+function closeTraffic() {
+  clearInterval(trafficTimer); trafficTimer = null;
+  $("trafficView").hidden = true;
+  document.querySelector(".toolbar").hidden = false;
+  document.querySelector(".content").hidden = false;
+  $("btnTraffic").classList.remove("on");
+}
+
+async function refreshTraffic() {
+  let t;
+  try { t = await api("/api/traffic"); } catch { return; }
+  if (!t.enabled) {
+    $("tList").innerHTML = `<div class="empty">${icon("activity", "lg")}<h3>Netzwerküberwachung ist aus</h3><p>Du kannst sie unter Einstellungen → Allgemein einschalten.</p></div>`;
+    return;
+  }
+  const last = t.rates && t.rates.length ? t.rates[t.rates.length - 1] : { rx: 0, tx: 0 };
+  $("tRx").textContent = fmtRate(last.rx);
+  $("tTx").textContent = fmtRate(last.tx);
+  $("tRxTotal").textContent = "seit Start " + fmtBytes(t.totalRx);
+  $("tTxTotal").textContent = "seit Start " + fmtBytes(t.totalTx);
+  drawChart(t.rates || []);
+  const q = $("tFilter").value.toLowerCase();
+  const only = $("tOnlyApps").checked;
+  const conns = (t.conns || []).filter((c) => (!only || c.appId) &&
+    (!q || [c.appName, c.host, c.remote, c.local, c.service, String(c.remotePort)].join(" ").toLowerCase().includes(q)));
+  const groups = new Map();
+  for (const c of conns) {
+    const k = c.appId || c.appName;
+    if (!groups.has(k)) groups.set(k, { id: c.appId, name: c.appName, list: [] });
+    groups.get(k).list.push(c);
+  }
+  $("tConns").textContent = num(conns.length);
+  $("tApps").textContent = `${groups.size} App${groups.size === 1 ? "" : "s"}`;
+  const sorted = [...groups.values()].sort((a, b) => (b.id ? 1 : 0) - (a.id ? 1 : 0) || b.list.length - a.list.length || a.name.localeCompare(b.name));
+  const el = $("tList");
+  const scroll = el.scrollTop;
+  el.innerHTML = sorted.map((g) => {
+    const k = g.id || g.name;
+    const ico = g.id ? srcIconHTML(sourceById(g.id) || { id: g.id, kind: "auto" }) : icon("app-window");
+    return `<div class="tgroup${closedGroups.has(k) ? " closed" : ""}" data-k="${esc(k)}">
+      <div class="tgroup-head">${ico}<b>${esc(g.name)}</b><span class="muted">${g.list.length} Verbindung${g.list.length === 1 ? "" : "en"}</span>${icon("chevron-down", "chev")}</div>
+      ${g.list.map((c) => `<div class="trow">
+        <span class="host">${c.remote ? esc(c.host || c.remoteIp) + (c.host ? `<small>${esc(c.remoteIp)}</small>` : "") : `<span class="muted">lokal ${esc(c.local)}</span>`}</span>
+        <span>${c.remote ? `<span class="mono">:${c.remotePort}</span> ` : ""}<span class="svc">${esc(c.service || "")}</span></span>
+        <span class="pill ${c.proto.toLowerCase()}">${esc(c.proto)}</span>
+        <span class="muted">${esc(c.state === "ESTABLISHED" ? "verbunden" : c.state === "OFFEN" ? "offen" : c.state)}</span>
+        <span class="muted">${fmtAge(c.since)}</span></div>`).join("")}
+    </div>`;
+  }).join("") || `<div class="empty">${icon("plug", "lg")}<h3>Keine Verbindungen</h3><p>${q || only ? "Keine Verbindung passt zum Filter." : "Gerade sind keine Verbindungen offen."}</p></div>`;
+  el.scrollTop = scroll;
+  el.querySelectorAll(".tgroup-head").forEach((h) => {
+    h.onclick = () => {
+      const g = h.parentElement; g.classList.toggle("closed");
+      g.classList.contains("closed") ? closedGroups.add(g.dataset.k) : closedGroups.delete(g.dataset.k);
+    };
+  });
+}
+
+function drawChart(rates) {
+  const cv = $("tChart");
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (!w) return;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const g = cv.getContext("2d");
+  g.scale(dpr, dpr);
+  g.clearRect(0, 0, w, h);
+  const css = getComputedStyle(document.documentElement);
+  const pts = rates.slice(-120);
+  const max = Math.max(1024, ...pts.map((r) => Math.max(r.rx, r.tx)));
+  g.strokeStyle = css.getPropertyValue("--line"); g.lineWidth = 1;
+  g.fillStyle = css.getPropertyValue("--muted"); g.font = "10px system-ui, sans-serif";
+  for (let i = 0; i <= 2; i++) {
+    const y = 6 + (h - 12) * i / 2;
+    g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
+  }
+  g.fillText(fmtRate(Math.round(max)), 4, 14);
+  const line = (key, color) => {
+    if (pts.length < 2) return;
+    g.strokeStyle = color; g.lineWidth = 1.8; g.beginPath();
+    pts.forEach((r, i) => {
+      const x = w - (pts.length - 1 - i) * (w / 119);
+      const y = h - 6 - (h - 12) * (r[key] / max);
+      i ? g.lineTo(x, y) : g.moveTo(x, y);
+    });
+    g.stroke();
+  };
+  line("rx", css.getPropertyValue("--info").trim());
+  line("tx", css.getPropertyValue("--warn").trim());
+}
+
+// ---------- mod builder ----------
+const mod = { data: null, target: null, variant: null };
+async function openModBuilder() {
+  $("modResult").hidden = true;
+  if (!$("dlgMod").open) $("dlgMod").showModal();
+  $("modTargets").innerHTML = `<p class="muted">${icon("loader-circle", "spin")} Suche Minecraft-Installationen…</p>`;
+  mod.data = await api("/api/modbuilder");
+  const d = mod.data.defaults;
+  $("modIn").checked = d.inbound; $("modOut").checked = d.outbound; $("modContent").checked = d.content;
+  $("modSummary").value = d.summarySeconds; $("modMax").value = d.maxFileMB;
+  if (!mod.target || !mod.data.targets.some((t) => t.id === mod.target.id)) mod.target = mod.data.targets.find((t) => t.fabric) || mod.data.targets[0] || null;
+  else mod.target = mod.data.targets.find((t) => t.id === mod.target.id);
+  mod.variant = (mod.target && mod.target.variant) || (mod.data.variants[0] && mod.data.variants[0].id);
+  renderModBuilder();
+}
+
+function renderModBuilder() {
+  const ts = mod.data.targets;
+  $("modTargets").innerHTML = ts.map((t) => {
+    const loader = t.fabric ? `<span class="badge ok">${esc(t.loader || "Fabric")}</span>`
+      : t.loader ? `<span class="badge warn">${esc(t.loader)} – nicht unterstützt</span>` : `<span class="badge warn">kein Fabric</span>`;
+    return `<button class="mtarget${mod.target && mod.target.id === t.id ? " sel" : ""}" data-id="${esc(t.id)}">
+      <span class="kind">${icon(t.kind === "server" ? "server" : "gamepad-2")}</span>
+      <span class="t" title="${esc(t.dir)}"><b>${esc(t.name)}</b><small>${esc([t.kind === "server" ? "Server" : t.launcher, t.version ? "Minecraft " + t.version : "Version unbekannt"].filter(Boolean).join(" · "))}</small><small class="path">${esc(t.dir)}</small></span>
+      <span class="badges">${loader}${t.installed ? '<span class="badge ok">Logy-Mod installiert</span>' : ""}</span></button>`;
+  }).join("") || `<p class="muted">Keine Minecraft-Installation gefunden. Wähle einen Ordner oder Server-Ordner.</p>`;
+  $("modTargets").querySelectorAll(".mtarget").forEach((b) => {
+    b.onclick = () => {
+      mod.target = ts.find((t) => t.id === b.dataset.id);
+      if (mod.target.variant) mod.variant = mod.target.variant;
+      renderModBuilder();
+    };
+  });
+  $("modVariants").innerHTML = mod.data.variants.map((v) => `<label class="mvar${mod.variant === v.id ? " sel" : ""}">
+    <input type="radio" name="modvar" value="${esc(v.id)}" ${mod.variant === v.id ? "checked" : ""} ${v.available ? "" : "disabled"}>
+    <b>${esc(v.label)}</b><small>${v.available ? esc(v.range) : "in diesem Build nicht enthalten"}</small></label>`).join("");
+  $("modVariants").querySelectorAll("input").forEach((i) => { i.onchange = () => { mod.variant = i.value; renderModBuilder(); }; });
+  const t = mod.target;
+  let info = "";
+  if (t && t.version && !t.variant) info = `Minecraft ${t.version} wird nicht unterstützt (ab 1.20.5).`;
+  else if (t && !t.fabric) info = "Hinweis: Für diesen Ordner wurde kein Fabric Loader erkannt – installiere ihn zuerst (fabricmc.net/use).";
+  else if (t && t.variant && mod.variant !== t.variant) info = `Achtung: Diese Installation nutzt Minecraft ${t.version}.`;
+  $("modInfo").textContent = info;
+  $("modInstall").disabled = !t || !mod.variant;
+  $("modUninstall").hidden = !(t && t.installed);
+}
+
+function modOptions() {
+  return {
+    inbound: $("modIn").checked, outbound: $("modOut").checked, content: $("modContent").checked,
+    maxContentLength: 400, summarySeconds: +$("modSummary").value || 0, maxFileMB: +$("modMax").value || 200,
+    include: [], exclude: $("modFilter").checked ? mod.data.defaults.exclude : [],
+  };
+}
+
+function modResult(ok, html) {
+  const r = $("modResult");
+  r.hidden = false; r.className = "mod-result " + (ok ? "ok" : "err");
+  r.innerHTML = html;
+}
+
+async function modInstall() {
+  const t = mod.target;
+  $("modInstall").disabled = true;
+  try {
+    const r = await api("/api/modbuilder/install", { method: "POST", body: JSON.stringify({ dir: t.dir, name: t.name, kind: t.kind, variant: mod.variant, options: modOptions() }) });
+    modResult(true, `<p>${icon("circle-check")} <b>Mod gebaut und installiert.</b></p>
+      <p class="muted small">Datei: <code>${esc(r.jar)}</code></p>
+      <p>Starte ${t.kind === "server" ? "den Server" : "Minecraft mit dem Fabric-Profil"}. Die Pakete erscheinen dann in Logy im Reiter <b>${esc(r.source ? r.source.name : "Minecraft")}</b> (Kanal <code>logy-packets.log</code>).</p>`);
+    await refreshSources();
+    mod.data = await api("/api/modbuilder");
+    mod.target = mod.data.targets.find((x) => x.id === t.id) || t;
+    renderModBuilder();
+  } catch (e) {
+    modResult(false, `<p>${icon("circle-alert")} ${esc(e.message)}</p>`);
+  } finally { $("modInstall").disabled = false; }
+}
+
+async function modUninstall() {
+  const t = mod.target;
+  if (!confirm(`Logy-Mod aus „${t.name}“ entfernen?`)) return;
+  try {
+    await api("/api/modbuilder/uninstall", { method: "POST", body: JSON.stringify({ dir: t.dir }) });
+    modResult(true, `<p>${icon("check")} Mod entfernt.</p>`);
+    openModBuilder();
+  } catch (e) { modResult(false, `<p>${icon("circle-alert")} ${esc(e.message)}</p>`); }
+}
+
+async function modAddDir(kind) {
+  const p = await pickPaths("folder", kind === "server" ? "Minecraft-Server-Ordner wählen" : "Minecraft-Ordner wählen (mit mods/-Ordner)");
+  if (!p) return;
+  const dir = p[0].replace(/[\\/]\*\*$/, "");
+  try {
+    const targets = await api("/api/modbuilder/target", { method: "POST", body: JSON.stringify({ dir }) });
+    mod.data.targets = targets;
+    mod.target = targets.find((t) => t.dir === dir) || mod.target;
+    if (mod.target && mod.target.variant) mod.variant = mod.target.variant;
+    renderModBuilder();
+  } catch (e) { toast("Fehler: " + e.message, "circle-alert"); }
 }
 
 // ---------- agent dialog ----------
@@ -829,6 +1057,23 @@ function setupEvents() {
   $("btnSettings").onclick = () => openSettings();
   $("btnAgent").onclick = openAgent;
   $("btnArchive").onclick = openArchive;
+  $("btnTraffic").onclick = () => ($("trafficView").hidden ? openTraffic() : closeTraffic());
+  $("tBack").onclick = closeTraffic;
+  $("tHistory").onclick = () => { closeTraffic(); selectTab("network"); };
+  $("tModLink").onclick = (e) => { e.preventDefault(); openModBuilder(); };
+  $("tFilter").addEventListener("input", refreshTraffic);
+  $("tOnlyApps").onchange = refreshTraffic;
+  $("btnModBuilder").onclick = openModBuilder;
+  $("modInstall").onclick = modInstall;
+  $("modUninstall").onclick = modUninstall;
+  $("modAddServer").onclick = () => modAddDir("server");
+  $("modAddFolder").onclick = () => modAddDir("client");
+  $("modDownload").onclick = () => {
+    const a = document.createElement("a");
+    a.href = "/api/modbuilder/download?" + new URLSearchParams({ variant: mod.variant, options: JSON.stringify(modOptions()) });
+    a.download = ""; document.body.appendChild(a); a.click(); a.remove();
+    toast("Download gestartet", "download");
+  };
   $("btnArchiveList").onclick = openArchive;
   $("btnBackLive").onclick = leaveArchive;
   $("btnTheme").onclick = () => {
