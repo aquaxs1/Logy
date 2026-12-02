@@ -52,6 +52,15 @@ jobs:
           # Linux: GTK3 + WebKitGTK 4.1 (cgo); auf 22.04 gebaut für ältere glibc
           - { name: linux-x64, runner: ubuntu-22.04, goos: linux, goarch: amd64, cgo: "1", file: logy, ldflags: "" }
     steps:
+      - name: Tag prüfen
+        if: env.RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}" --silent 2>/dev/null; then
+            echo "::error title=Tag fehlt::Den Tag '${RELEASE_TAG}' gibt es nicht. Erstelle zuerst unter Releases → 'Draft a new release' ein Release mit diesem Tag (Ziel: main) und klicke 'Publish release' – der Build startet dann automatisch."
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.RELEASE_TAG || github.sha }}
