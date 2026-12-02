@@ -14,6 +14,15 @@ type Store struct {
 	max    int
 	nextID int64
 	subs   map[chan []Entry]struct{}
+	hook   func([]Entry)
+}
+
+// SetHook registers a function that receives every batch of added entries
+// synchronously (used to persist the session to the archive).
+func (s *Store) SetHook(h func([]Entry)) {
+	s.mu.Lock()
+	s.hook = h
+	s.mu.Unlock()
 }
 
 // NewStore creates a store that keeps at most max entries.
@@ -54,7 +63,11 @@ func (s *Store) Add(entries ...Entry) {
 	for c := range s.subs {
 		subs = append(subs, c)
 	}
+	hook := s.hook
 	s.mu.Unlock()
+	if hook != nil {
+		hook(out)
+	}
 	for _, c := range subs {
 		select {
 		case c <- out:

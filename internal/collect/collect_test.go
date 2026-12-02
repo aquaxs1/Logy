@@ -29,7 +29,7 @@ func TestFileTailerFollowsAppends(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := logs.NewStore(100)
-	tl := newFileTailer(config.Source{ID: "app", Name: "App", Paths: []string{filepath.Join(dir, "*.log")}}, 5, store)
+	tl := newFileTailer(config.Source{ID: "app", Name: "App", Paths: []string{filepath.Join(dir, "*.log")}}, 5, &Sink{Store: store})
 	tl.poll(p)
 	tl.firstRun = false
 	f, _ := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)

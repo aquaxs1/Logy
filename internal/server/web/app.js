@@ -7,6 +7,7 @@ const MAX_ROWS = 5000;
 const PAGE = 2000;
 
 const $ = (id) => document.getElementById(id);
+const icon = (name, cls = "") => `<svg class="i ${cls}"><use href="#i-${name}"/></svg>`;
 const store = {
   get(k, d) { try { const v = localStorage.getItem("logy." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem("logy." + k, JSON.stringify(v)); } catch { /* ignore */ } },
@@ -14,8 +15,10 @@ const store = {
 
 const state = {
   info: null,
-  sources: [],
+  sources: [],          // live sources from the server
   stats: {},
+  archive: null,        // archive info object while viewing an archived session
+  archiveSources: [],
   active: store.get("active", "all"),
   levels: new Set(store.get("levels", LEVELS)),
   search: "",
@@ -24,28 +27,35 @@ const state = {
   range: "",
   live: true,
   wrap: store.get("wrap", false),
-  entries: [],      // currently displayed, oldest first
+  entries: [],
   hasMore: false,
   total: 0,
   selected: new Set(),
   anchor: null,
-  pending: 0,       // new entries while scrolled up / paused
-  clearedAt: {},    // tab -> ISO time of "Leeren"
+  pending: 0,
+  clearedAt: {},
   matcher: () => true,
   queryToken: 0,
 };
 
 // ---------- helpers ----------
-function esc(s) { return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+const p2 = (n, l = 2) => String(n).padStart(l, "0");
 function fmtTime(iso) {
   const d = new Date(iso);
-  const p = (n, l = 2) => String(n).padStart(l, "0");
-  return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+  return `${p2(d.getDate())}.${p2(d.getMonth() + 1)}.${d.getFullYear()} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}.${p2(d.getMilliseconds(), 3)}`;
 }
+function fmtShort(iso) {
+  const d = new Date(iso);
+  return `${p2(d.getDate())}.${p2(d.getMonth() + 1)}.${d.getFullYear()}, ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
+function fmtClock(iso) { const d = new Date(iso); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; }
+function fmtSize(n) { return n > 1 << 20 ? (n / (1 << 20)).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
+const num = (n) => (n || 0).toLocaleString("de-DE");
 function lineOf(e) { return `${fmtTime(e.time)} [${e.level.toUpperCase()}] ${e.sourceName}${e.channel ? " (" + e.channel + ")" : ""}: ${e.message}`; }
-function toast(msg) {
-  const t = $("toast"); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 2200);
+function toast(msg, ic = "check") {
+  const t = $("toast"); t.innerHTML = icon(ic) + esc(msg); t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 2600);
 }
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
@@ -59,16 +69,25 @@ async function copyText(text) {
     document.execCommand("copy"); ta.remove();
   }
 }
-function sourceById(id) { return state.sources.find((s) => s.id === id); }
+function allSources() { return state.archive ? state.archiveSources : state.sources; }
+function sourceById(id) { return allSources().find((s) => s.id === id) || state.sources.find((s) => s.id === id); }
+function archiveParam(p) { if (state.archive) p.set("archive", state.archive.id); return p; }
+
+// App icon: cached app logo, or a fitting fallback icon.
+function srcIconHTML(s, cls = "") {
+  const fallback = s.kind === "system" ? (state.info && state.info.platform === "windows" ? "monitor" : "terminal")
+    : s.kind === "manual" && !s.exe ? "folder" : "app-window";
+  if (s.kind === "system" || s.hasIcon === false) return icon(fallback, cls);
+  return `<img class="${cls}" src="/api/icons/${encodeURIComponent(s.id)}" alt="" loading="lazy" onerror="this.outerHTML='${icon(fallback, cls).replace(/"/g, "&quot;")}'">`;
+}
 
 function rangeSince() {
   const parts = [];
   if (state.range) {
     const m = state.range.match(/^(\d+)([mhd])$/);
-    const ms = +m[1] * { m: 60e3, h: 3600e3, d: 86400e3 }[m[2]];
-    parts.push(Date.now() - ms);
+    parts.push(Date.now() - +m[1] * { m: 60e3, h: 3600e3, d: 86400e3 }[m[2]]);
   }
-  const c = state.clearedAt[state.active];
+  const c = !state.archive && state.clearedAt[state.active];
   if (c) parts.push(c);
   return parts.length ? Math.max(...parts) : 0;
 }
@@ -83,7 +102,7 @@ function filterParams(extra = {}) {
   const since = rangeSince();
   if (since) p.set("since", String(since));
   for (const [k, v] of Object.entries(extra)) p.set(k, v);
-  return p;
+  return archiveParam(p);
 }
 
 function buildMatcher() {
@@ -126,36 +145,6 @@ function highlighter() {
 }
 
 // ---------- tabs ----------
-function renderTabs() {
-  const tabs = $("tabs");
-  tabs.innerHTML = "";
-  const mk = (id, name, color, extraClass = "") => {
-    const b = document.createElement("button");
-    b.className = "tab" + (state.active === id ? " active" : "") + extraClass;
-    b.setAttribute("role", "tab");
-    b.dataset.id = id;
-    const st = id === "all" ? sumStats() : state.stats[id];
-    const errs = st ? (st.byLevel.error || 0) + (st.byLevel.fatal || 0) : 0;
-    b.innerHTML = (color ? `<span class="swatch" style="background:${esc(color)}"></span>` : "") +
-      `<span class="name">${esc(name)}</span>` +
-      (st ? `<span class="cnt">${st.total.toLocaleString("de-DE")}</span>` : "") +
-      (errs ? `<span class="err" title="Fehler">${errs > 999 ? "999+" : errs}</span>` : "");
-    b.onclick = () => selectTab(id);
-    tabs.appendChild(b);
-    return b;
-  };
-  mk("all", "Alle", null);
-  for (const s of state.sources) {
-    if (!s.enabled) continue;
-    const b = mk(s.id, s.name, s.color, s.available ? "" : " unavailable");
-    b.title = s.system ? "Systemprotokolle" : (s.available ? s.resolvedFiles.join("\n") : "Keine Log-Dateien gefunden – Pfade unter ⚙ prüfen");
-  }
-  const add = document.createElement("button");
-  add.className = "tab add"; add.textContent = "+"; add.title = "Anwendung hinzufügen";
-  add.onclick = () => openSettings(true);
-  tabs.appendChild(add);
-}
-
 function sumStats() {
   const out = { total: 0, byLevel: {} };
   for (const st of Object.values(state.stats)) {
@@ -165,16 +154,51 @@ function sumStats() {
   return out;
 }
 
+function renderTabs() {
+  const tabs = $("tabs");
+  const scroll = tabs.scrollLeft;
+  tabs.innerHTML = "";
+  const mk = (s) => {
+    const b = document.createElement("button");
+    const id = s ? s.id : "all";
+    const st = id === "all" ? sumStats() : state.stats[id];
+    const errs = st ? (st.byLevel.error || 0) + (st.byLevel.fatal || 0) : 0;
+    const dim = s && !state.archive && s.kind !== "system" && (!s.running || !s.available) && !(st && st.total);
+    b.className = "tab" + (state.active === id ? " active" : "") + (dim ? " dim" : "");
+    b.setAttribute("role", "tab");
+    const ico = s ? `<span class="ico">${srcIconHTML(s)}${!state.archive && s.running && s.kind !== "system" ? '<span class="run" title="läuft"></span>' : ""}</span>`
+      : `<span class="ico">${icon("layers")}</span>`;
+    b.innerHTML = ico + `<span class="name">${esc(s ? s.name : "Alle")}</span>` +
+      (st && st.total ? `<span class="cnt">${num(st.total)}</span>` : "") +
+      (errs ? `<span class="err" title="Fehler">${errs > 999 ? "999+" : errs}</span>` : "");
+    if (s) {
+      b.title = s.kind === "system" ? "Systemprotokolle"
+        : state.archive ? s.name
+        : (s.available ? (s.running ? "läuft · " : "beendet · ") + s.resolvedFiles.join("\n") : "Keine Log-Dateien gefunden – in den Einstellungen anpassen");
+    }
+    b.onclick = () => selectTab(id);
+    tabs.appendChild(b);
+  };
+  mk(null);
+  for (const s of allSources()) if (s.enabled !== false) mk(s);
+  if (!state.archive) {
+    const add = document.createElement("button");
+    add.className = "tab add"; add.innerHTML = icon("plus"); add.title = "App, Ordner oder Dateien hinzufügen";
+    add.onclick = () => openSettings();
+    tabs.appendChild(add);
+  }
+  tabs.scrollLeft = scroll;
+}
+
 function selectTab(id) {
-  if (id !== "all" && !sourceById(id)) id = "all";
+  if (id !== "all" && !allSources().some((s) => s.id === id)) id = "all";
   state.active = id;
-  store.set("active", id);
+  if (!state.archive) store.set("active", id);
   renderTabs();
   renderLevelChips();
   reload();
 }
 
-// ---------- level chips ----------
 function renderLevelChips() {
   const el = $("levels");
   el.innerHTML = "";
@@ -184,7 +208,7 @@ function renderLevelChips() {
     b.className = "chip" + (state.levels.has(l) ? " on" : "");
     b.style.setProperty("--lv", `var(${LEVEL_VAR[l]})`);
     const n = st.byLevel[l] || 0;
-    b.innerHTML = `<i></i>${LEVEL_LABEL[l]}<span class="n">${n ? n.toLocaleString("de-DE") : ""}</span>`;
+    b.innerHTML = `<i></i>${LEVEL_LABEL[l]}<span class="n">${n ? num(n) : ""}</span>`;
     b.title = "Klick: umschalten · Doppelklick: nur dieses Level";
     b.onclick = (ev) => {
       if (ev.detail > 1) return;
@@ -197,14 +221,40 @@ function renderLevelChips() {
 }
 
 // ---------- rendering ----------
+const iconCache = {};
+function rowSrcIcon(e) {
+  if (!(e.source in iconCache)) {
+    const s = sourceById(e.source) || { id: e.source, kind: e.source === "system" ? "system" : "auto" };
+    iconCache[e.source] = srcIconHTML(s);
+  }
+  return iconCache[e.source];
+}
+
 function rowHTML(e, hl) {
-  const src = sourceById(e.source);
-  const color = src ? src.color : "#888";
   return `<div class="row lv-${e.level}${state.selected.has(e.id) ? " sel" : ""}" data-id="${e.id}">` +
     `<span class="c-time">${fmtTime(e.time)}</span>` +
     `<span class="c-level">${e.level}</span>` +
-    `<span class="c-src" title="${esc(e.sourceName)}"><i style="background:${esc(color)}"></i>${esc(e.sourceName)}</span>` +
+    `<span class="c-src" title="${esc(e.sourceName)}">${rowSrcIcon(e)}${esc(e.sourceName)}</span>` +
     `<span class="c-msg">${e.channel ? `<span class="ch">${hl(e.channel)}</span>` : ""}${hl(e.message)}</span></div>`;
+}
+
+function emptyState() {
+  const src = sourceById(state.active);
+  const filtered = state.search || state.levels.size !== LEVELS.length || state.range;
+  if (filtered) return { ic: "search", title: "Keine Treffer", text: "Für die aktuelle Suche bzw. die Filter gibt es keine Einträge." };
+  if (state.archive) return { ic: "archive", title: "Keine Einträge", text: "Diese archivierte Sitzung enthält für die Auswahl keine Einträge." };
+  if (src && src.kind !== "system" && !src.available) {
+    return {
+      ic: "folder-search", title: `Keine Log-Dateien für „${src.name}“ gefunden`,
+      text: (src.hint ? src.hint + "\n\n" : "") + "Wähle den Ordner oder die Dateien aus, in die diese App ihre Logs schreibt.",
+      actions: [["folder-open", "Ordner wählen", () => assignPaths(src, "folder")], ["file-text", "Dateien wählen", () => assignPaths(src, "files")]],
+    };
+  }
+  return {
+    ic: "radio", title: "Noch keine neuen Einträge",
+    text: "Die Ansicht zeigt nur, was seit dem Start von Logy passiert ist.\nÄltere Logs und frühere Sitzungen findest du im Archiv.",
+    actions: [["archive", "Archiv öffnen", openArchive]],
+  };
 }
 
 function renderAll(keepScroll = false) {
@@ -217,10 +267,10 @@ function renderAll(keepScroll = false) {
   const empty = $("empty");
   empty.hidden = state.entries.length > 0;
   if (!state.entries.length) {
-    const src = sourceById(state.active);
-    let msg = "Keine Einträge für die aktuelle Auswahl.";
-    if (src && !src.system && !src.available) msg = `Für „${src.name}“ wurden noch keine Log-Dateien gefunden.\nPfade: ${src.paths.join(", ")}` + (src.hint ? `\n\n${src.hint}` : "");
-    empty.textContent = msg;
+    const es = emptyState();
+    empty.innerHTML = `${icon(es.ic, "lg")}<h3>${esc(es.title)}</h3><p>${esc(es.text)}</p>` +
+      (es.actions ? `<div class="row-actions">${es.actions.map((a, i) => `<button class="btn${i === 0 ? " primary" : ""}" data-i="${i}">${icon(a[0])}${esc(a[1])}</button>`).join("")}</div>` : "");
+    (es.actions || []).forEach((a, i) => { empty.querySelector(`[data-i="${i}"]`).onclick = a[2]; });
   }
   if (!keepScroll) log.scrollTop = log.scrollHeight;
   updateStatus();
@@ -250,12 +300,11 @@ function appendEntries(list) {
 
 function showJump() {
   $("jump").hidden = state.pending === 0;
-  $("jumpCount").textContent = state.pending.toLocaleString("de-DE");
+  $("jumpCount").textContent = num(state.pending);
 }
 
 function updateStatus() {
-  const shown = state.entries.length;
-  $("statusCount").textContent = `${shown.toLocaleString("de-DE")} angezeigt · ${state.total.toLocaleString("de-DE")} Treffer`;
+  $("statusCount").textContent = `${num(state.entries.length)} angezeigt · ${num(state.total)} Treffer`;
   $("statusSel").textContent = state.selected.size ? `${state.selected.size} ausgewählt` : "";
 }
 
@@ -272,7 +321,7 @@ async function reload() {
   } catch (e) {
     if (token !== state.queryToken) return;
     state.entries = []; state.total = 0; renderAll();
-    $("empty").textContent = "Fehler: " + e.message;
+    $("empty").innerHTML = `${icon("circle-alert", "lg")}<h3>Fehler</h3><p>${esc(e.message)}</p>`;
   }
 }
 
@@ -287,25 +336,35 @@ async function loadOlder() {
   log.scrollTop = log.scrollHeight - before;
 }
 
-let stream;
 function connectStream() {
-  stream = new EventSource("/api/stream");
-  stream.addEventListener("entries", (ev) => {
+  const es = new EventSource("/api/stream");
+  es.addEventListener("entries", (ev) => {
+    if (state.archive) return;
     const list = JSON.parse(ev.data).filter(state.matcher);
     if (!list.length) return;
     if (!state.live) { state.pending += list.length; showJump(); return; }
     appendEntries(list);
   });
-  stream.onopen = () => { $("statusConn").textContent = "verbunden"; $("statusConn").className = "conn ok"; };
-  stream.onerror = () => { $("statusConn").textContent = "Verbindung getrennt – versuche erneut…"; $("statusConn").className = "conn bad"; };
+  es.onopen = () => { $("statusConn").textContent = "verbunden"; $("statusConn").className = "conn ok"; };
+  es.onerror = () => { $("statusConn").textContent = "Verbindung getrennt – versuche erneut…"; $("statusConn").className = "conn bad"; };
 }
 
 async function refreshSources() {
-  state.sources = await api("/api/sources");
-  renderTabs();
+  try {
+    const list = await api("/api/sources");
+    const sig = JSON.stringify(list.map((s) => [s.id, s.name, s.running, s.available, s.hasIcon, s.enabled]));
+    state.sources = list;
+    if (sig !== refreshSources.sig) {
+      refreshSources.sig = sig;
+      for (const k in iconCache) delete iconCache[k];
+      if (!state.archive) renderTabs();
+      if ($("dlgSettings").open) renderSourceList();
+    }
+  } catch { /* offline */ }
 }
 
 async function refreshStats() {
+  if (state.archive) return;
   try {
     const r = await api("/api/stats");
     state.stats = r.sources || {};
@@ -317,8 +376,7 @@ async function refreshStats() {
 // ---------- selection & detail ----------
 function onRowClick(ev) {
   const row = ev.target.closest(".row");
-  if (!row) return;
-  if (window.getSelection().toString()) return; // user is selecting text
+  if (!row || window.getSelection().toString()) return;
   const id = +row.dataset.id;
   const idx = state.entries.findIndex((e) => e.id === id);
   if (ev.shiftKey && state.anchor !== null) {
@@ -355,8 +413,8 @@ function showDetail(e) {
 function hideDetail() { $("detail").hidden = true; detailEntry = null; }
 
 async function showContext(e) {
-  const list = await api(`/api/logs/${e.id}/context?n=30`);
-  $("contextTitle").textContent = `Kontext von #${e.id} (${e.sourceName})`;
+  const list = await api(`/api/logs/${e.id}/context?` + archiveParam(new URLSearchParams({ n: 30 })));
+  $("contextTitle").innerHTML = `${icon("layers")}Kontext von #${e.id} <span class="muted">(${esc(e.sourceName)})</span>`;
   $("contextBody").innerHTML = list.map((x) => `<div class="${x.id === e.id ? "target" : ""} lv-${x.level}">${esc(lineOf(x))}</div>`).join("");
   $("dlgContext").showModal();
   const t = $("contextBody").querySelector(".target");
@@ -367,83 +425,307 @@ function selectedOrVisible() {
   return state.selected.size ? state.entries.filter((e) => state.selected.has(e.id)) : state.entries;
 }
 
-// ---------- settings ----------
-function sourceEditor(s) {
-  const div = document.createElement("div");
-  div.className = "source-edit";
-  if (s.system) {
-    div.innerHTML = `<div class="title"><span class="swatch" style="width:10px;height:10px;border-radius:50%;background:${esc(s.color)}"></span>${esc(s.name)}<span class="files">Systemprotokolle – automatisch</span></div>`;
-    return div;
+// ---------- download menu (kept inside the window) ----------
+function toggleDownloadMenu(ev) {
+  ev.stopPropagation();
+  const menu = $("downloadMenu");
+  if (menu.classList.contains("open")) { menu.classList.remove("open"); return; }
+  menu.classList.add("open");
+  const r = $("btnDownload").getBoundingClientRect();
+  const mw = menu.offsetWidth, mh = menu.offsetHeight, pad = 8;
+  let left = r.right - mw;
+  left = Math.max(pad, Math.min(left, window.innerWidth - mw - pad));
+  let top = r.bottom + 4;
+  if (top + mh > window.innerHeight - pad) top = Math.max(pad, r.top - mh - 4);
+  menu.style.left = left + "px";
+  menu.style.top = top + "px";
+}
+
+// ---------- archive ----------
+async function openArchive() {
+  const list = await api("/api/archive");
+  const days = state.info ? state.info.archiveDays : 30;
+  $("archiveNote").textContent = `Bei jedem Start von Logy wird die vorherige Sitzung hierher verschoben und ${days} Tage aufbewahrt.` +
+    " „Vor dem Start“ enthält ältere Zeilen, die beim Öffnen bereits in den Log-Dateien standen.";
+  const el = $("archiveList");
+  if (!list.length) {
+    el.innerHTML = `<div class="empty">${icon("archive", "lg")}<h3>Das Archiv ist leer</h3><p>Nach dem nächsten Neustart von Logy erscheint die aktuelle Sitzung hier.</p></div>`;
+  } else {
+    el.innerHTML = list.map((a) => {
+      const names = Object.entries(a.names || {}).sort((x, y) => (a.sources[y[0]] || 0) - (a.sources[x[0]] || 0)).map((x) => x[1]);
+      const title = a.kind === "before" ? "Vor dem Start" : "Sitzung";
+      const range = a.kind === "before" ? `${fmtShort(a.start)} – ${fmtShort(a.end)}` :
+        (new Date(a.start).toDateString() === new Date(a.end).toDateString() ? `${fmtShort(a.start)} – ${fmtClock(a.end)}` : `${fmtShort(a.start)} – ${fmtShort(a.end)}`);
+      return `<div class="arc ${a.kind}"><div class="kind">${icon(a.kind === "before" ? "clock" : "history")}</div>
+        <div class="title"><b>${title} · ${esc(range)}</b><small>${num(a.entries)} Einträge · ${fmtSize(a.size)}${names.length ? " · " + esc(names.slice(0, 6).join(", ")) : ""}</small></div>
+        <button class="btn small primary" data-open="${esc(a.id)}">${icon("external-link")}Öffnen</button>
+        <button class="btn small ghost icon danger" data-del="${esc(a.id)}" title="Löschen">${icon("trash-2")}</button></div>`;
+    }).join("");
+    el.querySelectorAll("[data-open]").forEach((b) => { b.onclick = () => { $("dlgArchive").close(); enterArchive(list.find((x) => x.id === b.dataset.open)); }; });
+    el.querySelectorAll("[data-del]").forEach((b) => {
+      b.onclick = async () => {
+        if (!confirm("Diese archivierte Sitzung endgültig löschen?")) return;
+        await api("/api/archive/" + encodeURIComponent(b.dataset.del), { method: "DELETE" });
+        if (state.archive && state.archive.id === b.dataset.del) leaveArchive();
+        openArchive();
+      };
+    });
   }
-  div.innerHTML = `
-    <div class="title"><input type="checkbox" data-f="enabled" ${s.enabled ? "checked" : ""} title="Aktiv">
-      <span>${esc(s.name)}</span><span class="files">${s.available ? s.resolvedFiles.length + " Datei(en) gefunden" : "keine Dateien gefunden"}</span></div>
-    <label>Name <input data-f="name" value="${esc(s.name)}"></label>
-    <label>Log-Pfade (einer pro Zeile)<textarea data-f="paths" rows="${Math.max(2, s.paths.length)}">${esc(s.paths.join("\n"))}</textarea></label>
-    ${s.hint ? `<div class="hint">${esc(s.hint)}</div>` : ""}
-    <div class="row-actions">
-      <input type="color" data-f="color" value="${esc(s.color || "#888888")}" title="Farbe">
-      <button type="button" class="btn" data-act="test">Pfade testen</button>
-      <button type="button" class="btn primary" data-act="save">Speichern</button>
-      <button type="button" class="btn danger" data-act="del">Entfernen</button>
-      <span class="test-result"></span>
-    </div>`;
-  const val = (f) => div.querySelector(`[data-f="${f}"]`);
-  const paths = () => val("paths").value.split("\n").map((x) => x.trim()).filter(Boolean);
-  const res = div.querySelector(".test-result");
-  div.querySelector('[data-act="test"]').onclick = () => testPaths(paths(), res);
-  div.querySelector('[data-act="save"]').onclick = async () => {
-    try {
-      await api("/api/sources/" + encodeURIComponent(s.id), { method: "PUT", body: JSON.stringify({ name: val("name").value, paths: paths(), color: val("color").value, enabled: val("enabled").checked }) });
-      toast("Gespeichert"); await refreshSources(); renderSettings(); setTimeout(reload, 1500);
-    } catch (e) { res.textContent = "Fehler: " + e.message; }
-  };
-  div.querySelector('[data-act="del"]').onclick = async () => {
-    if (!confirm(`„${s.name}“ entfernen? Die Log-Dateien selbst bleiben erhalten.`)) return;
-    await api("/api/sources/" + encodeURIComponent(s.id), { method: "DELETE" });
-    toast("Entfernt"); await refreshSources(); renderSettings();
-    if (state.active === s.id) selectTab("all"); else reload();
-  };
-  return div;
+  if (!$("dlgArchive").open) $("dlgArchive").showModal();
 }
 
-async function testPaths(paths, el) {
-  el.textContent = "prüfe…";
+async function enterArchive(a) {
+  state.archive = a;
+  state.archiveSources = Object.keys(a.sources || {}).map((id) => {
+    const live = state.sources.find((s) => s.id === id);
+    return { id, name: (a.names || {})[id] || id, kind: id === "system" ? "system" : (live ? live.kind : "auto"), exe: live && live.exe, enabled: true };
+  }).sort((x, y) => (x.kind === "system" ? -1 : y.kind === "system" ? 1 : x.name.localeCompare(y.name)));
+  for (const k in iconCache) delete iconCache[k];
+  const title = a.kind === "before" ? "Vor dem Start" : "Sitzung";
+  $("archiveTitle").innerHTML = `<b>Archiv</b> · ${title} vom ${esc(fmtShort(a.start))} bis ${esc(fmtShort(a.end))} · ${num(a.entries)} Einträge`;
+  $("archiveBar").hidden = false;
+  $("btnLive").disabled = true; $("btnClear").disabled = true;
+  const r = await api("/api/stats?archive=" + encodeURIComponent(a.id));
+  state.stats = r.sources || {};
+  state.active = "all";
+  renderTabs(); renderLevelChips(); reload();
+}
+
+function leaveArchive() {
+  state.archive = null;
+  $("archiveBar").hidden = true;
+  $("btnLive").disabled = false; $("btnClear").disabled = false;
+  for (const k in iconCache) delete iconCache[k];
+  state.active = store.get("active", "all");
+  refreshStats().then(() => selectTab(state.active));
+}
+
+// ---------- file / folder picker ----------
+let picker = null;
+function pickPaths(mode, title) {
+  return new Promise((resolve) => {
+    picker = { mode, resolve, selected: new Set(), path: "" };
+    $("pickerTitle").innerHTML = icon(mode === "folder" ? "folder-open" : "file-text") + esc(title || (mode === "folder" ? "Ordner auswählen" : "Dateien auswählen"));
+    $("pickerOk").textContent = mode === "folder" ? "Diesen Ordner wählen" : "Auswählen";
+    $("dlgPicker").showModal();
+    $("dlgPicker").onclose = () => { if (picker && picker.resolve) { picker.resolve(null); picker = null; } };
+    pickerLoad("");
+  });
+}
+
+async function pickerLoad(path) {
+  let r;
+  try { r = await api("/api/fs?path=" + encodeURIComponent(path)); }
+  catch (e) { $("pickerInfo").textContent = e.message; return; }
+  picker.path = r.path; picker.parent = r.parent; picker.sep = r.sep;
+  $("pickerPath").value = r.path;
+  $("pickerRoots").innerHTML = r.roots.map((x, i) => `<button class="side-item" data-i="${i}">${icon(i === 0 && x.name === "Benutzerordner" ? "house" : "hard-drive")}${esc(x.name)}</button>`).join("");
+  $("pickerRoots").querySelectorAll("button").forEach((b) => { b.onclick = () => pickerLoad(r.roots[+b.dataset.i].path); });
+  const list = $("pickerList");
+  list.innerHTML = r.entries.map((e, i) => {
+    const logLike = !e.dir && /\.(log|txt|out|err|jsonl)$|\.log\./i.test(e.name);
+    return `<div class="pk${picker.selected.has(e.path) ? " sel" : ""}${logLike ? " logfile" : ""}" data-i="${i}">${icon(e.dir ? "folder" : "file-text", e.dir ? "folder" : "")}<span class="name">${esc(e.name)}</span>` +
+      `<span class="meta">${e.dir ? "" : fmtSize(e.size) + " · " + fmtShort(e.mtime)}</span></div>`;
+  }).join("") || `<div class="empty small"><p>Leerer Ordner</p></div>`;
+  list.querySelectorAll(".pk").forEach((row) => {
+    const e = r.entries[+row.dataset.i];
+    row.onclick = () => {
+      if (e.dir) { pickerLoad(e.path); return; }
+      if (picker.mode !== "files") return;
+      picker.selected.has(e.path) ? picker.selected.delete(e.path) : picker.selected.add(e.path);
+      row.classList.toggle("sel");
+      pickerInfo();
+    };
+  });
+  pickerInfo();
+}
+
+function pickerInfo() {
+  $("pickerInfo").textContent = picker.mode === "files" ? `${picker.selected.size} Datei(en) ausgewählt` : "Alle Log-Dateien in diesem Ordner und seinen Unterordnern";
+  $("pickerOk").disabled = picker.mode === "files" && picker.selected.size === 0;
+}
+
+function pickerConfirm() {
+  if (!picker) return;
+  const p = picker;
+  const res = p.mode === "folder" ? [p.path.replace(/[\\/]$/, "") + p.sep + "**"] : [...p.selected];
+  picker = null;
+  $("dlgPicker").close();
+  p.resolve(res);
+}
+
+function folderName(paths) {
+  const p = paths[0].replace(/[\\/]\*\*$/, "");
+  const parts = p.split(/[\\/]/).filter(Boolean);
+  const last = parts[parts.length - 1] || p;
+  return /^(logs?|Logs?)$/.test(last) && parts.length > 1 ? parts[parts.length - 2] : last.replace(/\.[^.]+$/, "");
+}
+
+// Give an app (auto or manual) new paths.
+async function assignPaths(src, mode) {
+  const paths = await pickPaths(mode, `Logs für „${src.name}“`);
+  if (!paths) return;
   try {
-    const r = await api("/api/find-files", { method: "POST", body: JSON.stringify({ paths }) });
-    el.textContent = r.files.length ? `${r.files.length} Datei(en):\n` + r.files.slice(0, 8).join("\n") + (r.files.length > 8 ? "\n…" : "") : "Keine Dateien gefunden.";
-  } catch (e) { el.textContent = "Fehler: " + e.message; }
+    if (src.kind === "auto") await api(`/api/sources/${encodeURIComponent(src.id)}/paths`, { method: "POST", body: JSON.stringify({ paths }) });
+    else await api("/api/sources/" + encodeURIComponent(src.id), { method: "PUT", body: JSON.stringify({ paths, enabled: true }) });
+    toast(`Pfade für „${src.name}“ gespeichert`);
+    await refreshSources();
+    setTimeout(reload, 1500);
+  } catch (e) { toast("Fehler: " + e.message, "circle-alert"); }
 }
 
-function renderSettings() {
-  const list = $("sourceList");
-  list.innerHTML = "";
-  state.sources.forEach((s) => list.appendChild(sourceEditor(s)));
+async function addPathsSource(mode) {
+  const paths = await pickPaths(mode);
+  if (!paths) return;
+  const name = prompt("Name für den neuen Reiter:", folderName(paths));
+  if (!name) return;
+  try {
+    const s = await api("/api/sources", { method: "POST", body: JSON.stringify({ name, paths }) });
+    toast(`„${s.name}“ hinzugefügt`);
+    await refreshSources(); renderSourceList();
+    setTimeout(() => selectTab(s.id), 1200);
+  } catch (e) { toast("Fehler: " + e.message, "circle-alert"); }
 }
 
-function openSettings(focusNew) {
-  renderSettings();
-  $("dlgSettings").showModal();
-  if (focusNew) setTimeout(() => { const n = $("newSource").querySelector('[name="name"]'); n.scrollIntoView(); n.focus(); }, 50);
+// ---------- settings ----------
+function openSettings(pane = "apps") {
+  showPane(pane);
+  renderSourceList();
+  loadSettings();
+  if (!$("dlgSettings").open) $("dlgSettings").showModal();
 }
 
-function setupNewSource() {
-  const box = $("newSource");
-  const f = (n) => box.querySelector(`[name="${n}"]`);
-  const paths = () => f("paths").value.split("\n").map((x) => x.trim()).filter(Boolean);
-  const res = box.querySelector(".test-result");
-  box.querySelector('[data-act="test"]').onclick = () => testPaths(paths(), res);
-  box.querySelector('[data-act="add"]').onclick = async () => {
+function showPane(name) {
+  document.querySelectorAll("#dlgSettings .side-item").forEach((b) => b.classList.toggle("active", b.dataset.pane === name));
+  $("paneApps").hidden = name !== "apps";
+  $("paneGeneral").hidden = name !== "general";
+}
+
+function renderSourceList() {
+  const el = $("sourceList");
+  const open = new Set([...el.querySelectorAll(".src.open")].map((x) => x.dataset.id));
+  el.innerHTML = "";
+  for (const s of state.sources) {
+    if (s.kind === "system") continue;
+    const div = document.createElement("div");
+    div.className = "src" + (open.has(s.id) ? " open" : "");
+    div.dataset.id = s.id;
+    const status = s.kind === "manual" && !s.exe ? `<span class="badge">Ordner/Dateien</span>`
+      : s.running ? `<span class="badge ok">läuft</span>` : `<span class="badge">beendet</span>`;
+    const files = s.available ? `${s.resolvedFiles.length} Datei(en): ${s.resolvedFiles.map((f) => f.split(/[\\/]/).pop()).join(", ")}` : "keine Log-Dateien gefunden";
+    div.innerHTML = `<div class="src-head"><span class="appico">${srcIconHTML(s)}</span>
+        <span class="title"><b>${esc(s.name)}</b><small>${esc(files)}</small></span>
+        ${s.kind === "manual" ? '<span class="badge">manuell</span>' : '<span class="badge">automatisch</span>'}${status}
+        ${s.available ? "" : '<span class="badge warn">keine Logs</span>'}
+        <button class="btn small" data-act="edit">${icon("folder-search")}Pfade</button>
+        ${s.kind === "manual" ? `<button class="btn small ghost icon danger" data-act="del" title="Entfernen">${icon("trash-2")}</button>` : ""}</div>
+      <div class="src-edit" ${open.has(s.id) ? "" : "hidden"}>
+        <textarea rows="${Math.max(2, (s.paths || []).length)}" spellcheck="false">${esc((s.paths || []).join("\n"))}</textarea>
+        ${s.hint ? `<div class="hint">${esc(s.hint)}</div>` : ""}
+        <div class="row-actions">
+          <button class="btn small" data-act="folder">${icon("folder-open")}Ordner wählen</button>
+          <button class="btn small" data-act="files">${icon("file-text")}Dateien wählen</button>
+          <button class="btn small primary" data-act="save">${icon("check")}Speichern</button>
+          <span class="test-result"></span>
+        </div>
+      </div>`;
+    const edit = div.querySelector(".src-edit"), ta = div.querySelector("textarea"), res = div.querySelector(".test-result");
+    const paths = () => ta.value.split("\n").map((x) => x.trim()).filter(Boolean);
+    div.querySelector('[data-act="edit"]').onclick = () => { edit.hidden = !edit.hidden; div.classList.toggle("open", !edit.hidden); };
+    const pick = async (mode) => {
+      const p = await pickPaths(mode, `Logs für „${s.name}“`);
+      if (p) ta.value = (mode === "files" ? p : p).join("\n");
+    };
+    div.querySelector('[data-act="folder"]').onclick = () => pick("folder");
+    div.querySelector('[data-act="files"]').onclick = () => pick("files");
+    div.querySelector('[data-act="save"]').onclick = async () => {
+      try {
+        if (s.kind === "auto") await api(`/api/sources/${encodeURIComponent(s.id)}/paths`, { method: "POST", body: JSON.stringify({ paths: paths() }) });
+        else await api("/api/sources/" + encodeURIComponent(s.id), { method: "PUT", body: JSON.stringify({ name: s.name, paths: paths(), enabled: true }) });
+        toast("Gespeichert"); await refreshSources(); renderSourceList(); setTimeout(reload, 1500);
+      } catch (e) { res.textContent = "Fehler: " + e.message; }
+    };
+    const del = div.querySelector('[data-act="del"]');
+    if (del) del.onclick = async () => {
+      if (!confirm(`„${s.name}“ entfernen? Die Log-Dateien selbst bleiben erhalten.`)) return;
+      await api("/api/sources/" + encodeURIComponent(s.id), { method: "DELETE" });
+      toast("Entfernt"); await refreshSources(); renderSourceList();
+      if (state.active === s.id) selectTab("all");
+    };
+    el.appendChild(div);
+  }
+  if (!el.children.length) el.innerHTML = `<div class="empty">${icon("app-window", "lg")}<h3>Noch keine Apps</h3><p>Sobald du eine App öffnest, erscheint sie hier automatisch.</p></div>`;
+}
+
+async function loadSettings() {
+  const s = await api("/api/settings");
+  $("setArchiveDays").value = s.archiveDays;
+  $("setAutoDetect").checked = s.autoDetect;
+  $("setSystemLogs").checked = s.systemLogs;
+  $("setSystemLabel").textContent = state.info.platform === "windows" ? "Windows-Ereignisprotokolle sammeln" : "Systemprotokolle (journald/syslog) sammeln";
+  $("cfgPath").textContent = state.info.configPath;
+  $("settingsMsg").textContent = "";
+}
+
+async function saveSettings() {
+  try {
+    const s = await api("/api/settings", { method: "PUT", body: JSON.stringify({
+      archiveDays: +$("setArchiveDays").value, autoDetect: $("setAutoDetect").checked, systemLogs: $("setSystemLogs").checked }) });
+    state.info.archiveDays = s.archiveDays;
+    $("settingsMsg").textContent = "Gespeichert.";
+    refreshSources();
+  } catch (e) { $("settingsMsg").textContent = "Fehler: " + e.message; }
+}
+
+// ---------- installed apps ----------
+let installed = [];
+async function openInstalled() {
+  $("instDetail").hidden = true;
+  $("instList").innerHTML = `<div class="empty small">${icon("loader-circle", "spin")}<p>Installierte Apps werden geladen…</p></div>`;
+  $("dlgInstalled").showModal();
+  $("instSearch").value = "";
+  $("instSearch").focus();
+  installed = await api("/api/installed");
+  renderInstalled();
+}
+
+function renderInstalled() {
+  const q = $("instSearch").value.toLowerCase();
+  const list = installed.filter((a) => !q || a.name.toLowerCase().includes(q) || (a.publisher || "").toLowerCase().includes(q)).slice(0, 300);
+  $("instList").innerHTML = list.map((a) => `<button class="inst-item" data-id="${esc(a.id)}">` +
+    `<img src="/api/installed/${encodeURIComponent(a.id)}/icon" alt="" loading="lazy" onerror="this.outerHTML='<span class=&quot;ph&quot;>${icon("app-window").replace(/"/g, "&quot;")}</span>'">` +
+    `<span>${esc(a.name)}</span><small>${esc(a.publisher || "")}</small></button>`).join("") ||
+    `<div class="empty small"><p>Keine App gefunden.</p></div>`;
+  $("instList").querySelectorAll(".inst-item").forEach((b) => { b.onclick = () => pickInstalled(installed.find((a) => a.id === b.dataset.id)); });
+}
+
+async function pickInstalled(a) {
+  const d = $("instDetail");
+  d.hidden = false;
+  d.innerHTML = `<p>${icon("loader-circle", "spin")} Suche Log-Dateien von <b>${esc(a.name)}</b>…</p>`;
+  const r = await api(`/api/installed/${encodeURIComponent(a.id)}/discover`);
+  const add = async (paths) => {
     try {
-      const s = await api("/api/sources", { method: "POST", body: JSON.stringify({ name: f("name").value, paths: paths(), color: f("color").value }) });
-      f("name").value = ""; f("paths").value = ""; res.textContent = "";
+      const s = await api(`/api/installed/${encodeURIComponent(a.id)}`, { method: "POST", body: JSON.stringify({ paths }) });
+      $("dlgInstalled").close();
       toast(`„${s.name}“ hinzugefügt`);
-      await refreshSources(); renderSettings();
-      $("dlgSettings").close();
-      selectTab(s.id);
-      setTimeout(reload, 1500);
-    } catch (e) { res.textContent = "Fehler: " + e.message; }
+      await refreshSources(); renderSourceList();
+      setTimeout(() => selectTab(s.id), 1200);
+    } catch (e) { toast("Fehler: " + e.message, "circle-alert"); }
   };
+  if (r.files && r.files.length) {
+    d.innerHTML = `<p>${icon("check")} <b>${r.files.length} Log-Datei(en)</b> von ${esc(a.name)} gefunden:</p>
+      <pre class="test-result">${esc(r.files.slice(0, 8).join("\n"))}${r.files.length > 8 ? "\n…" : ""}</pre>
+      <div class="row-actions"><button class="btn primary" data-a="add">${icon("plus")}Hinzufügen</button>
+      <button class="btn" data-a="folder">${icon("folder-open")}Anderen Ordner wählen</button></div>`;
+    d.querySelector('[data-a="add"]').onclick = () => add(r.paths);
+  } else {
+    d.innerHTML = `<p>${icon("triangle-alert")} Für <b>${esc(a.name)}</b> wurden keine Log-Dateien gefunden. Wähle den Ordner oder die Dateien, in die die App ihre Logs schreibt.</p>
+      <div class="row-actions"><button class="btn primary" data-a="folder">${icon("folder-open")}Ordner wählen</button>
+      <button class="btn" data-a="files">${icon("file-text")}Dateien wählen</button></div>`;
+    d.querySelector('[data-a="files"]').onclick = async () => { const p = await pickPaths("files", `Logs für „${a.name}“`); if (p) add(p); };
+  }
+  d.querySelector('[data-a="folder"]').onclick = async () => { const p = await pickPaths("folder", `Logs für „${a.name}“`); if (p) add(p); };
 }
 
 // ---------- agent dialog ----------
@@ -466,6 +748,11 @@ function onFilterChange() {
   store.set("case", state.caseSensitive);
   renderLevelChips();
   reload();
+}
+
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $("btnTheme").innerHTML = icon(t === "light" ? "moon" : "sun");
 }
 
 function setupEvents() {
@@ -496,25 +783,28 @@ function setupEvents() {
   };
   $("btnCopy").onclick = async () => {
     const list = selectedOrVisible();
-    if (!list.length) return toast("Nichts zu kopieren");
+    if (!list.length) return toast("Nichts zu kopieren", "info");
     await copyText(list.map(lineOf).join("\n"));
-    toast(`${list.length} Einträge kopiert`);
+    toast(`${num(list.length)} Einträge kopiert`);
   };
-  $("btnDownload").onclick = (e) => { e.stopPropagation(); $("downloadMenu").classList.toggle("open"); };
+  $("btnDownload").onclick = toggleDownloadMenu;
   document.addEventListener("click", () => $("downloadMenu").classList.remove("open"));
+  window.addEventListener("resize", () => $("downloadMenu").classList.remove("open"));
   $("downloadMenu").querySelectorAll("button").forEach((b) => {
     b.onclick = () => {
-      const name = state.active === "all" ? "logy-alle" : "logy-" + state.active;
+      const base = state.archive ? "logy-archiv" : "logy";
+      const name = state.active === "all" ? base + "-alle" : base + "-" + state.active;
       const a = document.createElement("a");
       a.href = "/api/export?" + filterParams({ format: b.dataset.format, name });
       a.download = "";
       document.body.appendChild(a); a.click(); a.remove();
+      toast("Download gestartet", "download");
     };
   });
   $("btnClear").onclick = () => {
     state.clearedAt[state.active] = Date.now();
     reload();
-    toast("Ansicht geleert – nur neue Einträge werden angezeigt");
+    toast("Ansicht geleert – nur neue Einträge werden angezeigt", "eraser");
   };
   $("btnMore").onclick = loadOlder;
   $("jump").onclick = () => {
@@ -524,7 +814,7 @@ function setupEvents() {
   };
   $("log").addEventListener("scroll", () => {
     const log = $("log");
-    if (state.pending && log.scrollHeight - log.scrollTop - log.clientHeight < 40 && state.live) { state.pending = 0; showJump(); }
+    if (state.pending && state.live && log.scrollHeight - log.scrollTop - log.clientHeight < 40) { state.pending = 0; showJump(); }
   });
   $("rows").addEventListener("click", onRowClick);
   $("rows").addEventListener("dblclick", (ev) => {
@@ -535,21 +825,36 @@ function setupEvents() {
   $("detailClose").onclick = () => { state.selected.clear(); document.querySelectorAll("#rows .row.sel").forEach((r) => r.classList.remove("sel")); hideDetail(); updateStatus(); };
   $("detailCopy").onclick = async () => { if (detailEntry) { await copyText(lineOf(detailEntry)); toast("Kopiert"); } };
   $("detailContext").onclick = () => detailEntry && showContext(detailEntry);
-  $("btnSettings").onclick = () => openSettings(false);
+
+  $("btnSettings").onclick = () => openSettings();
   $("btnAgent").onclick = openAgent;
+  $("btnArchive").onclick = openArchive;
+  $("btnArchiveList").onclick = openArchive;
+  $("btnBackLive").onclick = leaveArchive;
+  $("btnTheme").onclick = () => {
+    const t = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+    setTheme(t); store.set("theme", t);
+  };
+  document.querySelectorAll("#dlgSettings .side-item").forEach((b) => { b.onclick = () => showPane(b.dataset.pane); });
+  $("btnSaveSettings").onclick = saveSettings;
+  $("btnAddInstalled").onclick = openInstalled;
+  $("btnAddFolder").onclick = () => addPathsSource("folder");
+  $("btnAddFiles").onclick = () => addPathsSource("files");
+  $("instSearch").addEventListener("input", renderInstalled);
+  $("pickerOk").onclick = pickerConfirm;
+  $("pickerUp").onclick = () => picker && picker.parent && pickerLoad(picker.parent);
+  $("pickerPath").addEventListener("keydown", (e) => { if (e.key === "Enter") pickerLoad($("pickerPath").value); });
+  document.querySelectorAll("[data-close]").forEach((b) => { b.onclick = () => b.closest("dialog").close(); });
   document.querySelectorAll("[data-copy]").forEach((b) => {
     b.onclick = async () => { await copyText($(b.dataset.copy).textContent); toast("Kopiert"); };
   });
-  $("btnTheme").onclick = () => {
-    const t = document.documentElement.dataset.theme === "light" ? "dark" : "light";
-    document.documentElement.dataset.theme = t; store.set("theme", t);
-  };
   document.addEventListener("keydown", async (e) => {
     const mod = e.ctrlKey || e.metaKey;
+    const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
     if (mod && e.key.toLowerCase() === "f") { e.preventDefault(); $("search").focus(); $("search").select(); }
     else if (e.key === "Escape" && document.activeElement === $("search") && $("search").value) {
       $("search").value = ""; state.search = ""; reload();
-    } else if (mod && e.key.toLowerCase() === "c" && state.selected.size && !window.getSelection().toString() && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) {
+    } else if (mod && e.key.toLowerCase() === "c" && state.selected.size && !window.getSelection().toString() && !typing) {
       e.preventDefault(); await copyText(selectedOrVisible().map(lineOf).join("\n")); toast(`${state.selected.size} Einträge kopiert`);
     } else if (mod && e.key.toLowerCase() === "a" && document.activeElement === $("log")) {
       e.preventDefault(); state.entries.forEach((x) => state.selected.add(x.id));
@@ -560,13 +865,12 @@ function setupEvents() {
 
 // ---------- init ----------
 async function init() {
-  const theme = store.get("theme", null) || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
-  document.documentElement.dataset.theme = theme;
+  setTheme(store.get("theme", null) || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
   setupEvents();
-  setupNewSource();
   state.info = await api("/api/info");
+  const st = await api("/api/settings");
+  state.info.archiveDays = st.archiveDays;
   $("statusMcp").textContent = "MCP: " + state.info.mcpUrl;
-  document.title = "Logy " + (state.info.version || "");
   await refreshSources();
   await refreshStats();
   if (state.active !== "all" && !sourceById(state.active)) state.active = "all";
@@ -575,7 +879,7 @@ async function init() {
   await reload();
   connectStream();
   setInterval(refreshStats, 4000);
-  setInterval(refreshSources, 30000);
+  setInterval(refreshSources, 4000);
 }
 
 init().catch((e) => { document.body.innerHTML = `<p style="padding:30px">Logy konnte nicht geladen werden: ${esc(e.message)}</p>`; });

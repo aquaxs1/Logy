@@ -2,6 +2,7 @@
 package server
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -11,11 +12,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/aquaxs1/logy/internal/agent"
+	"github.com/aquaxs1/logy/internal/archive"
 	"github.com/aquaxs1/logy/internal/collect"
 	"github.com/aquaxs1/logy/internal/config"
 	"github.com/aquaxs1/logy/internal/logs"
@@ -29,6 +32,7 @@ type Server struct {
 	Store   *logs.Store
 	Manager *collect.Manager
 	MCP     *agent.Server
+	Archive *archive.Archive
 	Version string
 	Addr    string // e.g. 127.0.0.1:7878
 }
@@ -38,6 +42,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(webFS, "web")
 	mux.Handle("GET /", http.FileServer(http.FS(static)))
+	mux.HandleFunc("GET /{$}", s.handleIndex)
+	mux.HandleFunc("GET /index.html", s.handleIndex)
 
 	mux.HandleFunc("GET /api/info", s.handleInfo)
 	mux.HandleFunc("GET /api/sources", s.handleSources)
@@ -50,6 +56,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/export", s.handleExport)
 	mux.HandleFunc("GET /api/stats", s.handleStats)
 	mux.HandleFunc("GET /api/stream", s.handleStream)
+	mux.HandleFunc("GET /api/icons/{id}", s.handleIcon)
+	mux.HandleFunc("POST /api/sources/{id}/paths", s.handleConvertAuto)
+	mux.HandleFunc("GET /api/installed", s.handleInstalled)
+	mux.HandleFunc("GET /api/installed/{id}/icon", s.handleInstalledIcon)
+	mux.HandleFunc("GET /api/installed/{id}/discover", s.handleInstalledDiscover)
+	mux.HandleFunc("POST /api/installed/{id}", s.handleInstalledAdd)
+	mux.HandleFunc("GET /api/fs", s.handleFS)
+	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
+	mux.HandleFunc("PUT /api/settings", s.handlePutSettings)
+	mux.HandleFunc("GET /api/archive", s.handleArchiveList)
+	mux.HandleFunc("DELETE /api/archive/{id}", s.handleArchiveDelete)
 
 	mux.HandleFunc("POST /mcp", s.handleMCP)
 	mux.HandleFunc("GET /mcp", func(w http.ResponseWriter, r *http.Request) {
@@ -58,6 +75,17 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("DELETE /mcp", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	return localOnly(mux)
+}
+
+// handleIndex serves the page with the icon sprite inlined, so icons are
+// available immediately.
+func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	page, _ := webFS.ReadFile("web/index.html")
+	sprite, _ := webFS.ReadFile("web/icons.svg")
+	page = bytes.Replace(page, []byte(`<div id="sprite"></div>`), sprite, 1)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(page)
 }
 
 // localOnly rejects requests whose Host or Origin is not local, protecting
@@ -108,6 +136,8 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 		"configDir":  config.Dir(),
 		"tools":      agent.ToolNames(),
 		"maxEntries": cfg.MaxEntries,
+		"platform":   runtime.GOOS,
+		"started":    s.Archive.Started,
 	})
 }
 
@@ -197,7 +227,23 @@ func filterFromQuery(r *http.Request) (logs.Filter, error) {
 	return f, nil
 }
 
+// storeFor returns the live store or, with ?archive=<id>, an archived session.
+func (s *Server) storeFor(r *http.Request) (*logs.Store, error) {
+	if id := r.URL.Query().Get("archive"); id != "" {
+		if s.Archive == nil {
+			return nil, errors.New("Archiv nicht verfügbar")
+		}
+		return s.Archive.Load(id)
+	}
+	return s.Store, nil
+}
+
 func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
+	store, err := s.storeFor(r)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
 	f, err := filterFromQuery(r)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -206,7 +252,7 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	if f.Limit <= 0 || f.Limit > 20000 {
 		f.Limit = 2000
 	}
-	res, err := s.Store.Query(f)
+	res, err := store.Query(f)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -218,12 +264,17 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleContext(w http.ResponseWriter, r *http.Request) {
+	store, err := s.storeFor(r)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	n, _ := strconv.Atoi(r.URL.Query().Get("n"))
 	if n <= 0 {
 		n = 25
 	}
-	entries, ok := s.Store.Context(id, n, n)
+	entries, ok := store.Context(id, n, n)
 	if !ok {
 		writeErr(w, http.StatusNotFound, fmt.Errorf("Eintrag #%d nicht gefunden", id))
 		return
@@ -232,6 +283,11 @@ func (s *Server) handleContext(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
+	store, err := s.storeFor(r)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
 	f, err := filterFromQuery(r)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -241,7 +297,7 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	if format == "" {
 		format = "txt"
 	}
-	res, err := s.Store.Query(f)
+	res, err := store.Query(f)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -264,7 +320,12 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"total": s.Store.Len(), "sources": s.Store.Stats()})
+	store, err := s.storeFor(r)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"total": store.Len(), "sources": store.Stats()})
 }
 
 // handleStream pushes new entries to the browser via Server-Sent Events.

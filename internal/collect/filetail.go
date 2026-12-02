@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	iofs "io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,6 +13,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/aquaxs1/logy/internal/apps"
 	"github.com/aquaxs1/logy/internal/config"
 	"github.com/aquaxs1/logy/internal/logs"
 )
@@ -28,23 +30,24 @@ type fileState struct {
 	partial   []byte
 	utf16     bool
 	skipFirst bool
+	read      bool // first chunk already ingested
 }
 
 // fileTailer follows all files matching a source's glob patterns.
 type fileTailer struct {
 	src      config.Source
 	maxFiles int
-	store    *logs.Store
+	sink     *Sink
 	files    map[string]*fileState
 	started  time.Time
 	firstRun bool
 }
 
-func newFileTailer(src config.Source, maxFiles int, store *logs.Store) *fileTailer {
+func newFileTailer(src config.Source, maxFiles int, sink *Sink) *fileTailer {
 	if maxFiles <= 0 {
 		maxFiles = 5
 	}
-	return &fileTailer{src: src, maxFiles: maxFiles, store: store, files: map[string]*fileState{}, started: time.Now(), firstRun: true}
+	return &fileTailer{src: src, maxFiles: maxFiles, sink: sink, files: map[string]*fileState{}, started: time.Now(), firstRun: true}
 }
 
 // ResolvePaths expands a source's patterns into existing files, newest first.
@@ -59,9 +62,14 @@ func ResolvePaths(patterns []string, max int) []string {
 		if strings.TrimSpace(p) == "" {
 			continue
 		}
-		matches, err := filepath.Glob(config.ExpandPath(p))
-		if err != nil {
-			continue
+		var matches []string
+		if strings.HasSuffix(p, "**") {
+			matches = walkLogFiles(config.ExpandPath(strings.TrimSuffix(p, "**")))
+		} else {
+			var err error
+			if matches, err = filepath.Glob(config.ExpandPath(p)); err != nil {
+				continue
+			}
 		}
 		for _, m := range matches {
 			if seen[m] {
@@ -83,6 +91,36 @@ func ResolvePaths(patterns []string, max int) []string {
 	for i, f := range found {
 		out[i] = f.path
 	}
+	return out
+}
+
+// walkLogFiles lists log-like files in a folder (up to 4 levels deep).
+func walkLogFiles(dir string) []string {
+	var out []string
+	visited := 0
+	_ = filepath.WalkDir(dir, func(p string, d iofs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if visited++; visited > 20000 {
+			return filepath.SkipAll
+		}
+		if d.IsDir() {
+			if rel, _ := filepath.Rel(dir, p); strings.Count(rel, string(filepath.Separator)) >= 4 {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(p)) {
+		case ".log", ".txt", ".out", ".err", ".jsonl":
+			out = append(out, p)
+		default:
+			if apps.IsLogFile(p) {
+				out = append(out, p)
+			}
+		}
+		return nil
+	})
 	return out
 }
 
@@ -180,11 +218,17 @@ func (t *fileTailer) poll(path string) {
 		}
 	}
 	ref := time.Now()
-	if t.firstRun {
+	if !fs.read {
 		ref = st.ModTime()
 	}
 	entries := ParseLines(string(chunk), ref, t.src.ID, t.src.Name, filepath.Base(path))
-	t.store.Add(entries...)
+	if fs.read {
+		t.sink.Live(entries)
+	} else {
+		// First read: older lines go to the archive, fresh ones to the live view.
+		fs.read = true
+		t.sink.Initial(entries)
+	}
 }
 
 func hasUTF16BOM(path string) bool {

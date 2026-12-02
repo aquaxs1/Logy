@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aquaxs1/logy/internal/archive"
 	"github.com/aquaxs1/logy/internal/collect"
 	"github.com/aquaxs1/logy/internal/config"
 	"github.com/aquaxs1/logy/internal/logs"
@@ -25,6 +26,7 @@ var ProtocolVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 type Server struct {
 	Store   *logs.Store
 	Manager *collect.Manager
+	Archive *archive.Archive
 	Version string
 }
 
@@ -101,7 +103,8 @@ func (s *Server) dispatch(req Request) (any, *RPCError) {
 			"protocolVersion": ver,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 			"serverInfo":      map[string]any{"name": "logy", "title": "Logy", "version": s.Version},
-			"instructions": "Logy sammelt Logs von Anwendungen (z.B. Firefox, Roblox, Minecraft) und vom Betriebssystem. " +
+			"instructions": "Logy sammelt automatisch die Logs aller geöffneten Anwendungen (z.B. Firefox, Roblox, Minecraft) und des Betriebssystems. " +
+				"Die Live-Ansicht enthält nur die aktuelle Sitzung; frühere Sitzungen liegen im Archiv (list_archives, Parameter archive). " +
 				"Starte mit list_sources oder summarize_problems, suche dann mit query_logs und nutze get_log_context für Details.",
 		}, nil
 	case "ping":
@@ -158,6 +161,7 @@ func filterProps() map[string]any {
 		"case_sensitive": boolean("Groß-/Kleinschreibung beachten."),
 		"since":          str("Startzeit: RFC3339, \"2006-01-02 15:04\" oder relativ wie \"15m\", \"2h\", \"1d\"."),
 		"until":          str("Endzeit, gleiche Formate wie since."),
+		"archive":        str("Optional: ID einer archivierten Sitzung (siehe list_archives). Ohne Angabe: aktuelle Sitzung."),
 	}
 }
 
@@ -181,20 +185,30 @@ func toolDefs() []toolDef {
 	ex["path"] = str("Optional: Datei, in die exportiert wird. Ohne Pfad wird der Inhalt zurückgegeben.")
 	ex["limit"] = num("Maximale Anzahl Einträge (Standard: alle).")
 	sum := map[string]any{
+		"archive": str("Optional: ID einer archivierten Sitzung."),
 		"sources": strList("Quellen-IDs, leer = alle."),
 		"since":   str("Zeitraum, z.B. \"1h\" (Standard \"24h\")."),
 		"top":     num("Anzahl Problem-Gruppen (Standard 20)."),
 	}
 	return []toolDef{
 		{Name: "list_sources", Title: "Quellen auflisten", Annotations: readOnly(),
-			Description: "Listet alle Log-Quellen (Reiter) mit ID, Name, Pfaden, gefundenen Dateien und Anzahl Einträgen pro Level.",
+			Description: "Listet alle Log-Quellen (Reiter): System, automatisch erkannte laufende Apps (kind=auto) und manuell hinzugefügte (kind=manual), mit Status, Pfaden, gefundenen Dateien und Anzahl Einträgen.",
 			InputSchema: obj(map[string]any{})},
+		{Name: "list_archives", Title: "Archiv auflisten", Annotations: readOnly(),
+			Description: "Listet archivierte Sitzungen (kind=session: was während eines Logy-Laufs gesammelt wurde; kind=before: ältere Zeilen, die beim Start schon in den Dateien standen). Die ID kann bei query_logs, summarize_problems, export_logs als archive übergeben werden.",
+			InputSchema: obj(map[string]any{})},
+		{Name: "list_installed_apps", Title: "Installierte Apps", Annotations: readOnly(),
+			Description: "Listet am Computer installierte Anwendungen (für add_installed_app).",
+			InputSchema: obj(map[string]any{"search": str("Optionaler Suchtext im Namen.")})},
+		{Name: "add_installed_app", Title: "Installierte App hinzufügen",
+			Description: "Fügt eine installierte Anwendung als eigenen Reiter hinzu. Ohne paths sucht Logy die Log-Dateien selbst.",
+			InputSchema: obj(map[string]any{"id": str("ID aus list_installed_apps."), "paths": strList("Optionale Pfadmuster.")}, "id")},
 		{Name: "query_logs", Title: "Logs abfragen", Annotations: readOnly(),
 			Description: "Durchsucht und filtert gesammelte Logs. Liefert die neuesten passenden Einträge (chronologisch sortiert) mit ID, Zeit, Level, Quelle und Nachricht.",
 			InputSchema: obj(q)},
 		{Name: "get_log_context", Title: "Kontext eines Eintrags", Annotations: readOnly(),
 			Description: "Zeigt die Einträge derselben Quelle vor und nach einem Eintrag (z.B. um einen Fehler zu verstehen).",
-			InputSchema: obj(map[string]any{"id": num("ID des Eintrags."), "before": num("Einträge davor (Standard 20)."), "after": num("Einträge danach (Standard 20).")}, "id")},
+			InputSchema: obj(map[string]any{"id": num("ID des Eintrags."), "before": num("Einträge davor (Standard 20)."), "after": num("Einträge danach (Standard 20)."), "archive": str("Optional: Archiv-ID, falls der Eintrag aus dem Archiv stammt.")}, "id")},
 		{Name: "summarize_problems", Title: "Probleme zusammenfassen", Annotations: readOnly(),
 			Description: "Gruppiert Warnungen und Fehler nach Quelle und ähnlicher Nachricht, mit Anzahl, erster/letzter Zeit und Beispiel-ID. Guter Einstieg für eine Fehleranalyse.",
 			InputSchema: obj(sum)},
@@ -208,10 +222,10 @@ func toolDefs() []toolDef {
 			Description: "Prüft Pfadmuster (Globs wie C:\\\\Spiel\\\\logs\\\\*.log, ~/app/*.log, %APPDATA%\\\\x\\\\*.txt) und zeigt, welche Dateien gefunden werden. Nützlich vor add_source.",
 			InputSchema: obj(map[string]any{"paths": strList("Pfadmuster.")}, "paths")},
 		{Name: "add_source", Title: "Quelle hinzufügen",
-			Description: "Fügt eine neue Anwendung als eigenen Reiter hinzu und beginnt, ihre Log-Dateien zu sammeln.",
+			Description: "Fügt eine Quelle (Anwendung, Ordner oder Dateien) als eigenen Reiter hinzu. Ein ganzer Ordner inkl. Unterordnern wird mit \"<ordner>/**\" angegeben.",
 			InputSchema: obj(map[string]any{"name": str("Anzeigename, z.B. \"Discord\"."), "paths": strList("Pfadmuster der Log-Dateien."), "color": str("Optionale Farbe, z.B. \"#5865f2\".")}, "name", "paths")},
 		{Name: "update_source", Title: "Quelle ändern",
-			Description: "Ändert Name, Pfade, Farbe oder Aktiv-Status einer Quelle. Die Quelle wird danach neu eingelesen.",
+			Description: "Ändert Name, Pfade, Farbe oder Aktiv-Status einer Quelle. Bei automatisch erkannten Apps werden die Pfade fest übernommen (z.B. wenn die Erkennung falsche Dateien gefunden hat).",
 			InputSchema: obj(map[string]any{"id": str("Quellen-ID."), "name": str("Neuer Name."), "paths": strList("Neue Pfadmuster."), "color": str("Neue Farbe."), "enabled": boolean("Aktiv sammeln.")}, "id")},
 		{Name: "remove_source", Title: "Quelle entfernen", Annotations: map[string]any{"destructiveHint": true},
 			Description: "Entfernt eine Anwendungs-Quelle samt gesammelter Einträge (die Log-Dateien selbst bleiben unberührt).",
@@ -235,6 +249,17 @@ type filterArgs struct {
 	Offset        int      `json:"offset"`
 	Format        string   `json:"format"`
 	Path          string   `json:"path"`
+	Archive       string   `json:"archive"`
+}
+
+func (s *Server) storeFor(archiveID string) (*logs.Store, error) {
+	if archiveID == "" {
+		return s.Store, nil
+	}
+	if s.Archive == nil {
+		return nil, fmt.Errorf("Archiv nicht verfügbar")
+	}
+	return s.Archive.Load(archiveID)
 }
 
 func (a filterArgs) filter() (logs.Filter, error) {
@@ -257,21 +282,40 @@ func (a filterArgs) filter() (logs.Filter, error) {
 func (s *Server) CallTool(name string, args json.RawMessage) (string, error) {
 	switch name {
 	case "list_sources":
-		stats := s.Store.Stats()
-		type out struct {
-			collect.SourceInfo
-			Entries int            `json:"entries"`
-			ByLevel map[string]int `json:"byLevel"`
+		return jsonText(s.Manager.Sources()), nil
+
+	case "list_archives":
+		if s.Archive == nil {
+			return "[]", nil
 		}
-		var res []out
-		for _, si := range s.Manager.Sources() {
-			o := out{SourceInfo: si}
-			if st := stats[si.ID]; st != nil {
-				o.Entries, o.ByLevel = st.Total, st.ByLevel
+		return jsonText(s.Archive.List()), nil
+
+	case "list_installed_apps":
+		var a struct {
+			Search string `json:"search"`
+		}
+		_ = json.Unmarshal(args, &a)
+		var out []map[string]string
+		for _, x := range s.Manager.InstalledApps() {
+			if a.Search == "" || strings.Contains(strings.ToLower(x.Name), strings.ToLower(a.Search)) {
+				out = append(out, map[string]string{"id": x.ID, "name": x.Name, "publisher": x.Publisher})
 			}
-			res = append(res, o)
 		}
-		return jsonText(res), nil
+		return jsonText(out), nil
+
+	case "add_installed_app":
+		var a struct {
+			ID    string   `json:"id"`
+			Paths []string `json:"paths"`
+		}
+		if err := json.Unmarshal(args, &a); err != nil {
+			return "", err
+		}
+		src, err := s.Manager.AddInstalled(a.ID, a.Paths)
+		if err != nil {
+			return "", err
+		}
+		return jsonText(map[string]any{"added": src, "files": collect.ResolvePaths(src.Paths, 50)}), nil
 
 	case "query_logs":
 		var a filterArgs
@@ -288,7 +332,11 @@ func (s *Server) CallTool(name string, args json.RawMessage) (string, error) {
 		if f.Limit > 2000 {
 			f.Limit = 2000
 		}
-		r, err := s.Store.Query(f)
+		st, err := s.storeFor(a.Archive)
+		if err != nil {
+			return "", err
+		}
+		r, err := st.Query(f)
 		if err != nil {
 			return "", err
 		}
@@ -305,9 +353,10 @@ func (s *Server) CallTool(name string, args json.RawMessage) (string, error) {
 
 	case "get_log_context":
 		var a struct {
-			ID     int64 `json:"id"`
-			Before *int  `json:"before"`
-			After  *int  `json:"after"`
+			ID      int64  `json:"id"`
+			Before  *int   `json:"before"`
+			After   *int   `json:"after"`
+			Archive string `json:"archive"`
 		}
 		if err := json.Unmarshal(args, &a); err != nil {
 			return "", err
@@ -319,7 +368,11 @@ func (s *Server) CallTool(name string, args json.RawMessage) (string, error) {
 		if a.After != nil {
 			after = *a.After
 		}
-		entries, ok := s.Store.Context(a.ID, before, after)
+		st, err := s.storeFor(a.Archive)
+		if err != nil {
+			return "", err
+		}
+		entries, ok := st.Context(a.ID, before, after)
 		if !ok {
 			return "", fmt.Errorf("Eintrag #%d nicht gefunden", a.ID)
 		}
@@ -338,12 +391,20 @@ func (s *Server) CallTool(name string, args json.RawMessage) (string, error) {
 			Sources []string `json:"sources"`
 			Since   string   `json:"since"`
 			Top     int      `json:"top"`
+			Archive string   `json:"archive"`
 		}
 		if err := json.Unmarshal(args, &a); err != nil {
 			return "", err
 		}
 		if a.Since == "" {
 			a.Since = "24h"
+			if a.Archive != "" {
+				a.Since = "3650d"
+			}
+		}
+		st, err := s.storeFor(a.Archive)
+		if err != nil {
+			return "", err
 		}
 		since, err := logs.ParseTimeArg(a.Since)
 		if err != nil {
@@ -352,7 +413,7 @@ func (s *Server) CallTool(name string, args json.RawMessage) (string, error) {
 		if a.Top <= 0 {
 			a.Top = 20
 		}
-		r, err := s.Store.Query(logs.Filter{Sources: a.Sources, MinLevel: logs.LevelWarn, Since: since})
+		r, err := st.Query(logs.Filter{Sources: a.Sources, MinLevel: logs.LevelWarn, Since: since})
 		if err != nil {
 			return "", err
 		}
@@ -370,7 +431,11 @@ func (s *Server) CallTool(name string, args json.RawMessage) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		r, err := s.Store.Query(f)
+		st, err := s.storeFor(a.Archive)
+		if err != nil {
+			return "", err
+		}
+		r, err := st.Query(f)
 		if err != nil {
 			return "", err
 		}
@@ -432,6 +497,18 @@ func (s *Server) CallTool(name string, args json.RawMessage) (string, error) {
 		}
 		if err := json.Unmarshal(args, &a); err != nil {
 			return "", err
+		}
+		for _, si := range s.Manager.Sources() {
+			if si.ID == a.ID && si.Kind == collect.KindAuto {
+				if len(a.Paths) == 0 {
+					return "", fmt.Errorf("für automatisch erkannte Apps bitte paths angeben")
+				}
+				src, err := s.Manager.ConvertAuto(a.ID, a.Paths)
+				if err != nil {
+					return "", err
+				}
+				return jsonText(map[string]any{"updated": src}), nil
+			}
 		}
 		enabled := true
 		for _, cs := range s.Manager.Config().Sources {

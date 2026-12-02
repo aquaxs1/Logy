@@ -15,7 +15,7 @@ func newTestServer() *Server {
 	st := logs.NewStore(100)
 	st.Add(logs.Entry{Time: time.Now(), Source: "mc", SourceName: "Minecraft", Level: logs.LevelError, Message: "Exception in tick"},
 		logs.Entry{Time: time.Now(), Source: "mc", SourceName: "Minecraft", Level: logs.LevelInfo, Message: "hello"})
-	mgr := collect.NewManager(st, "", config.Config{})
+	mgr := collect.NewManager(&collect.Sink{Store: st}, "", config.Config{})
 	return &Server{Store: st, Manager: mgr, Version: "test"}
 }
 

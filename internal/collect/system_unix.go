@@ -24,18 +24,18 @@ func SystemSourceName() string {
 	return "Linux System"
 }
 
-func runSystem(ctx context.Context, store *logs.Store) {
+func runSystem(ctx context.Context, sink *Sink) {
 	if _, err := exec.LookPath("journalctl"); err == nil {
-		runJournal(ctx, store)
+		runJournal(ctx, sink)
 		return
 	}
 	// Fallback: classic syslog files.
 	src := config.Source{ID: SystemSourceID, Name: SystemSourceName(),
 		Paths: []string{"/var/log/syslog", "/var/log/messages", "/var/log/system.log"}}
-	newFileTailer(src, 3, store).run(ctx)
+	newFileTailer(src, 3, sink).run(ctx)
 }
 
-func runJournal(ctx context.Context, store *logs.Store) {
+func runJournal(ctx context.Context, sink *Sink) {
 	first := true
 	cursor := ""
 	for ctx.Err() == nil {
@@ -76,18 +76,18 @@ func runJournal(ctx context.Context, store *logs.Store) {
 					cursor = c
 				}
 				if len(batch) >= 500 {
-					store.Add(batch...)
+					sink.Initial(batch)
 					batch = batch[:0]
 				}
 			case <-flush.C:
 				if len(batch) > 0 {
-					store.Add(batch...)
+					sink.Initial(batch)
 					batch = batch[:0]
 				}
 			}
 		}
 		flush.Stop()
-		store.Add(batch...)
+		sink.Initial(batch)
 		_ = cmd.Wait()
 		wait(ctx, 10*time.Second)
 	}

@@ -34,7 +34,7 @@ type winEvent struct {
 	Message  string `json:"m"`
 }
 
-func runSystem(ctx context.Context, store *logs.Store) {
+func runSystem(ctx context.Context, sink *Sink) {
 	last := map[string]int64{}
 	since := map[string]time.Time{}
 	for ctx.Err() == nil {
@@ -66,7 +66,7 @@ func runSystem(ctx context.Context, store *logs.Store) {
 				})
 			}
 			sort.SliceStable(batch, func(i, j int) bool { return batch[i].Time.Before(batch[j].Time) })
-			store.Add(batch...)
+			sink.Initial(batch)
 		}
 		select {
 		case <-ctx.Done():

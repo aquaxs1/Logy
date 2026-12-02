@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/aquaxs1/logy/internal/agent"
+	"github.com/aquaxs1/logy/internal/archive"
 	"github.com/aquaxs1/logy/internal/collect"
 	"github.com/aquaxs1/logy/internal/config"
 	"github.com/aquaxs1/logy/internal/gui"
@@ -124,6 +125,7 @@ type app struct {
 	mcp     *agent.Server
 	addr    string
 	srv     *http.Server
+	archive *archive.Archive
 }
 
 func loadConfig(path string, port int) config.Config {
@@ -139,12 +141,23 @@ func loadConfig(path string, port int) config.Config {
 }
 
 // startApp starts collectors and the HTTP server on an already-open listener.
+// The previous session is moved to the archive first, so the live view
+// starts fresh.
 func startApp(ctx context.Context, cfgPath string, cfg config.Config, ln net.Listener) *app {
 	store := logs.NewStore(cfg.MaxEntries)
-	mgr := collect.NewManager(store, cfgPath, cfg)
-	mcp := &agent.Server{Store: store, Manager: mgr, Version: version}
-	a := &app{store: store, manager: mgr, mcp: mcp, addr: ln.Addr().String()}
-	srv := &server.Server{Store: store, Manager: mgr, MCP: mcp, Version: version, Addr: a.addr}
+	now := time.Now()
+	arch, err := archive.Open(config.ArchiveDir(), cfg.ArchiveDays, now)
+	sink := &collect.Sink{Store: store, Start: now}
+	if err != nil {
+		log.Printf("Archiv nicht verfügbar: %v", err)
+	} else {
+		store.SetHook(arch.WriteSession)
+		sink.Before = arch.WriteBefore
+	}
+	mgr := collect.NewManager(sink, cfgPath, cfg)
+	mcp := &agent.Server{Store: store, Manager: mgr, Archive: arch, Version: version}
+	a := &app{store: store, manager: mgr, mcp: mcp, addr: ln.Addr().String(), archive: arch}
+	srv := &server.Server{Store: store, Manager: mgr, MCP: mcp, Archive: arch, Version: version, Addr: a.addr}
 	a.srv = &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	mgr.Start(ctx)
 	go func() {
@@ -153,6 +166,16 @@ func startApp(ctx context.Context, cfgPath string, cfg config.Config, ln net.Lis
 		}
 	}()
 	return a
+}
+
+// stop shuts the HTTP server down and flushes the archive.
+func (a *app) stop() {
+	shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = a.srv.Shutdown(shutdown)
+	if a.archive != nil {
+		a.archive.Close()
+	}
 }
 
 // alreadyRunning checks whether a Logy instance answers on the address.
@@ -213,9 +236,7 @@ func runUI(cfgPath string, port int, mode uiMode) {
 		}
 		<-ctx.Done()
 	}
-	shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	_ = a.srv.Shutdown(shutdown)
+	a.stop()
 }
 
 // runMCP serves MCP over stdio. If a Logy instance is already running, all
@@ -226,6 +247,7 @@ func runMCP(cfgPath string, port int) {
 	cfg := loadConfig(cfgPath, port)
 	addr := "127.0.0.1:" + strconv.Itoa(cfg.Port)
 	var handler agent.Handler
+	var own *app
 	if alreadyRunning(addr) {
 		log.Printf("Logy MCP: verbunden mit laufender Instanz auf %s", addr)
 		handler = agent.HTTPProxy("http://" + addr + "/mcp")
@@ -237,12 +259,15 @@ func runMCP(cfgPath string, port int) {
 		if err != nil {
 			log.Fatalf("Logy MCP: %v", err)
 		}
-		a := startApp(context.Background(), cfgPath, cfg, ln)
-		log.Printf("Logy MCP: eigene Instanz gestartet, Oberfläche unter http://%s/", a.addr)
-		handler = a.mcp.HandleMessage
+		own = startApp(context.Background(), cfgPath, cfg, ln)
+		log.Printf("Logy MCP: eigene Instanz gestartet, Oberfläche unter http://%s/", own.addr)
+		handler = own.mcp.HandleMessage
 	}
 	if err := agent.ServeStdio(os.Stdin, os.Stdout, handler); err != nil {
 		log.Printf("Logy MCP: %v", err)
+	}
+	if own != nil {
+		own.stop()
 	}
 }
 

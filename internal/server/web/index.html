@@ -4,69 +4,84 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Logy</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%234f8cff'/%3E%3Cpath d='M9 8v16h14' stroke='white' stroke-width='3.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="sprite"></div>
+
 <header class="topbar">
-  <div class="brand"><span class="logo">L</span>Logy</div>
+  <div class="brand"><img src="logo.svg" alt="" width="26" height="26"><span>Logy</span></div>
   <nav class="tabs" id="tabs" role="tablist"></nav>
   <div class="top-actions">
-    <button class="btn ghost" id="btnAgent" title="KI-Agenten verbinden">🤖 KI-Agenten</button>
-    <button class="btn ghost icon" id="btnTheme" title="Hell/Dunkel">◐</button>
-    <button class="btn ghost icon" id="btnSettings" title="Quellen verwalten">⚙</button>
+    <button class="btn ghost" id="btnArchive" title="Archiv früherer Sitzungen"><svg class="i"><use href="#i-archive"/></svg><span class="lbl">Archiv</span></button>
+    <button class="btn ghost" id="btnAgent" title="KI-Agenten verbinden"><svg class="i"><use href="#i-bot"/></svg><span class="lbl">KI-Agenten</span></button>
+    <button class="btn ghost icon" id="btnTheme" title="Hell/Dunkel"><svg class="i"><use href="#i-moon"/></svg></button>
+    <button class="btn ghost icon" id="btnSettings" title="Einstellungen"><svg class="i"><use href="#i-settings"/></svg></button>
   </div>
 </header>
 
+<div class="archive-bar" id="archiveBar" hidden>
+  <svg class="i"><use href="#i-history"/></svg>
+  <span id="archiveTitle"></span>
+  <span class="spacer"></span>
+  <button class="btn small" id="btnArchiveList"><svg class="i"><use href="#i-archive"/></svg>Andere Sitzung</button>
+  <button class="btn small primary" id="btnBackLive"><svg class="i"><use href="#i-radio"/></svg>Zurück zur Live-Ansicht</button>
+</div>
+
 <section class="toolbar">
   <div class="search">
-    <span class="search-icon">⌕</span>
+    <svg class="i muted"><use href="#i-search"/></svg>
     <input id="search" type="search" placeholder="Suchen… (Strg+F)" autocomplete="off" spellcheck="false">
-    <button class="toggle" id="optRegex" title="Regulärer Ausdruck">.*</button>
-    <button class="toggle" id="optCase" title="Groß-/Kleinschreibung beachten">Aa</button>
+    <button class="toggle" id="optRegex" title="Regulärer Ausdruck"><svg class="i"><use href="#i-regex"/></svg></button>
+    <button class="toggle" id="optCase" title="Groß-/Kleinschreibung beachten"><svg class="i"><use href="#i-case-sensitive"/></svg></button>
   </div>
   <div class="levels" id="levels"></div>
-  <select id="range" title="Zeitraum">
-    <option value="">Gesamter Zeitraum</option>
-    <option value="5m">Letzte 5 Min.</option>
-    <option value="15m">Letzte 15 Min.</option>
-    <option value="1h">Letzte Stunde</option>
-    <option value="6h">Letzte 6 Std.</option>
-    <option value="24h">Letzte 24 Std.</option>
-    <option value="7d">Letzte 7 Tage</option>
-  </select>
-  <div class="spacer"></div>
-  <button class="btn" id="btnLive" title="Live-Aktualisierung pausieren/fortsetzen"><span class="dot"></span><span class="lbl">Live</span></button>
-  <button class="btn" id="btnWrap" title="Zeilenumbruch">↵ Umbruch</button>
-  <button class="btn" id="btnCopy" title="Auswahl oder alle sichtbaren Einträge kopieren">⧉ Kopieren</button>
-  <div class="dropdown">
-    <button class="btn" id="btnDownload">⭳ Download ▾</button>
-    <div class="menu" id="downloadMenu">
-      <button data-format="txt">Text (.txt)</button>
-      <button data-format="csv">Tabelle (.csv)</button>
-      <button data-format="json">JSON (.json)</button>
-    </div>
+  <div class="select"><svg class="i muted"><use href="#i-clock"/></svg>
+    <select id="range" title="Zeitraum">
+      <option value="">Gesamter Zeitraum</option>
+      <option value="5m">Letzte 5 Min.</option>
+      <option value="15m">Letzte 15 Min.</option>
+      <option value="1h">Letzte Stunde</option>
+      <option value="6h">Letzte 6 Std.</option>
+      <option value="24h">Letzte 24 Std.</option>
+      <option value="7d">Letzte 7 Tage</option>
+    </select>
+    <svg class="i sm chev"><use href="#i-chevron-down"/></svg>
   </div>
-  <button class="btn" id="btnClear" title="Ansicht leeren (nur neue Einträge anzeigen)">⌫ Leeren</button>
+  <div class="spacer"></div>
+  <div class="actions">
+    <button class="btn" id="btnLive" title="Live-Aktualisierung pausieren/fortsetzen"><span class="dot"></span><span class="lbl">Live</span></button>
+    <button class="btn" id="btnWrap" title="Zeilenumbruch"><svg class="i"><use href="#i-wrap-text"/></svg><span class="lbl">Umbruch</span></button>
+    <button class="btn" id="btnCopy" title="Auswahl oder alle sichtbaren Einträge kopieren"><svg class="i"><use href="#i-copy"/></svg><span class="lbl">Kopieren</span></button>
+    <button class="btn" id="btnDownload" title="Herunterladen"><svg class="i"><use href="#i-download"/></svg><span class="lbl">Download</span><svg class="i sm"><use href="#i-chevron-down"/></svg></button>
+    <button class="btn" id="btnClear" title="Ansicht leeren (nur neue Einträge anzeigen)"><svg class="i"><use href="#i-eraser"/></svg><span class="lbl">Leeren</span></button>
+  </div>
 </section>
+
+<div class="menu" id="downloadMenu" role="menu">
+  <button data-format="txt"><svg class="i"><use href="#i-file-text"/></svg>Text <span class="muted">.txt</span></button>
+  <button data-format="csv"><svg class="i"><use href="#i-file"/></svg>Tabelle <span class="muted">.csv</span></button>
+  <button data-format="json"><svg class="i"><use href="#i-file"/></svg>JSON <span class="muted">.json</span></button>
+</div>
 
 <main class="content">
   <div class="log" id="log" tabindex="0">
     <div class="log-head">
       <span class="c-time">Zeit</span><span class="c-level">Level</span><span class="c-src">Quelle</span><span class="c-msg">Nachricht</span>
     </div>
-    <div class="load-more" id="loadMore" hidden><button class="btn small" id="btnMore">Ältere Einträge laden</button></div>
+    <div class="load-more" id="loadMore" hidden><button class="btn small" id="btnMore"><svg class="i"><use href="#i-history"/></svg>Ältere Einträge laden</button></div>
     <div id="rows"></div>
     <div class="empty" id="empty" hidden></div>
   </div>
-  <button class="jump" id="jump" hidden>↓ <span id="jumpCount"></span> Neue Einträge</button>
+  <button class="jump" id="jump" hidden><svg class="i"><use href="#i-arrow-down"/></svg><span id="jumpCount"></span> neue Einträge</button>
   <aside class="detail" id="detail" hidden>
     <div class="detail-head">
       <strong id="detailTitle"></strong>
       <div>
-        <button class="btn small" id="detailCopy">⧉ Kopieren</button>
-        <button class="btn small" id="detailContext">Kontext anzeigen</button>
-        <button class="btn small ghost" id="detailClose">✕</button>
+        <button class="btn small" id="detailCopy"><svg class="i"><use href="#i-copy"/></svg>Kopieren</button>
+        <button class="btn small" id="detailContext"><svg class="i"><use href="#i-layers"/></svg>Kontext</button>
+        <button class="btn small ghost icon" id="detailClose" title="Schließen"><svg class="i"><use href="#i-x"/></svg></button>
       </div>
     </div>
     <pre id="detailBody"></pre>
@@ -81,48 +96,101 @@
   <span id="statusMcp"></span>
 </footer>
 
-<!-- Quellen verwalten -->
-<dialog id="dlgSettings" class="dialog">
-  <form method="dialog" class="dialog-inner">
-    <div class="dialog-head"><h2>Quellen verwalten</h2><button class="btn ghost icon" value="close">✕</button></div>
-    <p class="muted">Jede Anwendung bekommt einen eigenen Reiter. Pfade dürfen Platzhalter enthalten: <code>*</code>, <code>~</code>, <code>%APPDATA%</code>, <code>%LOCALAPPDATA%</code>, <code>$HOME</code>, <code>{LOGY}</code> (Logy-Konfigurationsordner).</p>
-    <div id="sourceList" class="source-list"></div>
-    <h3>Neue Anwendung</h3>
-    <div class="source-edit" id="newSource">
-      <label>Name <input name="name" placeholder="z.B. Discord"></label>
-      <label>Log-Pfade (einer pro Zeile)<textarea name="paths" rows="3" placeholder="%APPDATA%\discord\logs\*.log"></textarea></label>
-      <div class="row-actions">
-        <input type="color" name="color" value="#56b6c2" title="Farbe">
-        <button type="button" class="btn" data-act="test">Pfade testen</button>
-        <button type="button" class="btn primary" data-act="add">Hinzufügen</button>
-        <span class="test-result"></span>
+<!-- Einstellungen -->
+<dialog id="dlgSettings" class="dialog wide">
+  <div class="dialog-inner settings">
+    <div class="dialog-head"><h2><svg class="i"><use href="#i-settings"/></svg>Einstellungen</h2><button class="btn ghost icon" data-close><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div class="settings-body">
+      <nav class="side">
+        <button class="side-item active" data-pane="apps"><svg class="i"><use href="#i-app-window"/></svg>Apps &amp; Quellen</button>
+        <button class="side-item" data-pane="general"><svg class="i"><use href="#i-settings"/></svg>Allgemein</button>
+      </nav>
+      <section class="pane" id="paneApps">
+        <p class="muted">Logy erkennt geöffnete Apps automatisch und sucht ihre Log-Dateien. Fehlt eine App oder wurden falsche Dateien gefunden, kannst du sie hier hinzufügen oder ihre Pfade ändern.</p>
+        <div class="row-actions">
+          <button class="btn primary" id="btnAddInstalled"><svg class="i"><use href="#i-package-search"/></svg>Installierte App hinzufügen</button>
+          <button class="btn" id="btnAddFolder"><svg class="i"><use href="#i-folder-open"/></svg>Ordner hinzufügen</button>
+          <button class="btn" id="btnAddFiles"><svg class="i"><use href="#i-file-text"/></svg>Dateien hinzufügen</button>
+        </div>
+        <div id="sourceList" class="source-list"></div>
+      </section>
+      <section class="pane" id="paneGeneral" hidden>
+        <label class="field"><span>Archiv aufbewahren</span>
+          <span class="inline"><input type="number" id="setArchiveDays" min="1" max="3650"> Tage</span>
+          <small class="muted">Bei jedem Start wird die vorherige Sitzung ins Archiv verschoben und dort so lange aufbewahrt.</small></label>
+        <label class="switch"><input type="checkbox" id="setAutoDetect"><span>Geöffnete Apps automatisch erkennen</span></label>
+        <label class="switch"><input type="checkbox" id="setSystemLogs"><span id="setSystemLabel">Systemprotokolle sammeln</span></label>
+        <div class="row-actions"><button class="btn primary" id="btnSaveSettings"><svg class="i"><use href="#i-check"/></svg>Speichern</button><span class="muted" id="settingsMsg"></span></div>
+        <p class="muted small">Konfiguration: <code id="cfgPath"></code></p>
+      </section>
+    </div>
+  </div>
+</dialog>
+
+<!-- Installierte Apps -->
+<dialog id="dlgInstalled" class="dialog">
+  <div class="dialog-inner">
+    <div class="dialog-head"><h2><svg class="i"><use href="#i-package-search"/></svg>Installierte App hinzufügen</h2><button class="btn ghost icon" data-close><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div class="search wide"><svg class="i muted"><use href="#i-search"/></svg><input id="instSearch" type="search" placeholder="App suchen…"></div>
+    <div class="inst-list" id="instList"></div>
+    <div class="inst-detail" id="instDetail" hidden></div>
+  </div>
+</dialog>
+
+<!-- Datei-/Ordnerauswahl -->
+<dialog id="dlgPicker" class="dialog">
+  <div class="dialog-inner">
+    <div class="dialog-head"><h2 id="pickerTitle">Auswählen</h2><button class="btn ghost icon" data-close><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div class="picker">
+      <div class="picker-roots" id="pickerRoots"></div>
+      <div class="picker-main">
+        <div class="picker-path">
+          <button class="btn small icon" id="pickerUp" title="Übergeordneter Ordner"><svg class="i"><use href="#i-arrow-left"/></svg></button>
+          <input id="pickerPath" spellcheck="false">
+        </div>
+        <div class="picker-list" id="pickerList"></div>
       </div>
     </div>
-  </form>
+    <div class="row-actions end">
+      <span class="muted" id="pickerInfo"></span>
+      <span class="spacer"></span>
+      <button class="btn" data-close>Abbrechen</button>
+      <button class="btn primary" id="pickerOk">Auswählen</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- Archiv -->
+<dialog id="dlgArchive" class="dialog">
+  <div class="dialog-inner">
+    <div class="dialog-head"><h2><svg class="i"><use href="#i-archive"/></svg>Archiv</h2><button class="btn ghost icon" data-close><svg class="i"><use href="#i-x"/></svg></button></div>
+    <p class="muted" id="archiveNote"></p>
+    <div class="archive-list" id="archiveList"></div>
+  </div>
 </dialog>
 
 <!-- KI-Agenten -->
 <dialog id="dlgAgent" class="dialog">
-  <form method="dialog" class="dialog-inner">
-    <div class="dialog-head"><h2>🤖 KI-Agenten anschließen</h2><button class="btn ghost icon" value="close">✕</button></div>
-    <p class="muted">Logy spricht das <b>Model Context Protocol (MCP)</b>. Verbundene Agenten können alle Funktionen selbst nutzen: Logs durchsuchen, filtern, exportieren, Fehler zusammenfassen und Quellen verwalten.</p>
-    <h3>HTTP (Logy muss laufen)</h3>
-    <div class="code"><code id="mcpUrl"></code><button type="button" class="btn small" data-copy="mcpUrl">⧉</button></div>
+  <div class="dialog-inner">
+    <div class="dialog-head"><h2><svg class="i"><use href="#i-bot"/></svg>KI-Agenten anschließen</h2><button class="btn ghost icon" data-close><svg class="i"><use href="#i-x"/></svg></button></div>
+    <p class="muted">Logy spricht das <b>Model Context Protocol (MCP)</b>. Verbundene Agenten können alle Funktionen selbst nutzen: Logs durchsuchen, filtern, exportieren, Fehler zusammenfassen, das Archiv lesen und Quellen verwalten.</p>
+    <h3>HTTP (während Logy läuft)</h3>
+    <div class="code"><code id="mcpUrl"></code><button class="btn small icon" data-copy="mcpUrl" title="Kopieren"><svg class="i"><use href="#i-copy"/></svg></button></div>
     <h3>Claude Code</h3>
-    <div class="code"><code id="cfgClaudeCode"></code><button type="button" class="btn small" data-copy="cfgClaudeCode">⧉</button></div>
-    <h3>Claude Desktop / Cursor / andere (stdio)</h3>
-    <div class="code"><pre id="cfgStdio"></pre><button type="button" class="btn small" data-copy="cfgStdio">⧉</button></div>
+    <div class="code"><code id="cfgClaudeCode"></code><button class="btn small icon" data-copy="cfgClaudeCode" title="Kopieren"><svg class="i"><use href="#i-copy"/></svg></button></div>
+    <h3>Claude Desktop, Cursor und andere (stdio)</h3>
+    <div class="code"><pre id="cfgStdio"></pre><button class="btn small icon" data-copy="cfgStdio" title="Kopieren"><svg class="i"><use href="#i-copy"/></svg></button></div>
     <h3>Verfügbare Tools</h3>
     <ul class="tools" id="toolList"></ul>
-  </form>
+  </div>
 </dialog>
 
 <!-- Kontext -->
 <dialog id="dlgContext" class="dialog wide">
-  <form method="dialog" class="dialog-inner">
-    <div class="dialog-head"><h2 id="contextTitle">Kontext</h2><button class="btn ghost icon" value="close">✕</button></div>
+  <div class="dialog-inner">
+    <div class="dialog-head"><h2 id="contextTitle">Kontext</h2><button class="btn ghost icon" data-close><svg class="i"><use href="#i-x"/></svg></button></div>
     <div class="context" id="contextBody"></div>
-  </form>
+  </div>
 </dialog>
 
 <div class="toast" id="toast" hidden></div>

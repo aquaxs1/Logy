@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 )
 
@@ -19,15 +18,21 @@ type Source struct {
 	Enabled bool     `json:"enabled"`
 	Color   string   `json:"color,omitempty"`
 	Hint    string   `json:"hint,omitempty"`
+	// Exe links a manual source to a running application (executable key,
+	// e.g. "robloxplayerbeta"); its paths then replace the automatic detection.
+	Exe string `json:"exe,omitempty"`
 }
 
 // Config is the persisted configuration.
 type Config struct {
-	Port       int      `json:"port"`
-	SystemLogs bool     `json:"systemLogs"`
-	MaxEntries int      `json:"maxEntries"`
-	MaxFiles   int      `json:"maxFilesPerSource"`
-	Sources    []Source `json:"sources"`
+	Version     int      `json:"version"`
+	Port        int      `json:"port"`
+	SystemLogs  bool     `json:"systemLogs"`
+	AutoDetect  bool     `json:"autoDetect"`
+	ArchiveDays int      `json:"archiveDays"`
+	MaxEntries  int      `json:"maxEntries"`
+	MaxFiles    int      `json:"maxFilesPerSource"`
+	Sources     []Source `json:"sources"`
 }
 
 // DefaultPort is the port the web UI and agent API listen on.
@@ -45,32 +50,21 @@ func Dir() string {
 // DefaultPath returns the default config file location.
 func DefaultPath() string { return filepath.Join(Dir(), "config.json") }
 
-// Default returns the configuration used on first start.
+// ConfigVersion is the current config schema version.
+const ConfigVersion = 2
+
+// Default returns the configuration used on first start. Applications are
+// detected automatically, so no sources are preconfigured.
 func Default() Config {
-	c := Config{Port: DefaultPort, SystemLogs: true, MaxEntries: 200000, MaxFiles: 5}
-	if runtime.GOOS == "windows" {
-		c.Sources = []Source{
-			{ID: "firefox", Name: "Firefox", Enabled: true, Color: "#ff7139",
-				Paths: []string{`{LOGY}\firefox\*`, `%APPDATA%\Mozilla\Firefox\Profiles\*\*.log`},
-				Hint:  `Firefox schreibt nur Logs, wenn es aktiviert ist: about:logging öffnen, "In Datei protokollieren" wählen und als Pfad den Ordner firefox im Logy-Konfigurationsordner angeben.`},
-			{ID: "roblox", Name: "Roblox", Enabled: true, Color: "#e2231a",
-				Paths: []string{`%LOCALAPPDATA%\Roblox\logs\*.log`}},
-			{ID: "minecraft", Name: "Minecraft", Enabled: true, Color: "#62b47a",
-				Paths: []string{`%APPDATA%\.minecraft\logs\latest.log`, `%APPDATA%\.minecraft\logs\debug.log`}},
-		}
-	} else {
-		c.Sources = []Source{
-			{ID: "firefox", Name: "Firefox", Enabled: true, Color: "#ff7139",
-				Paths: []string{`{LOGY}/firefox/*`, `~/.mozilla/firefox/*/*.log`},
-				Hint:  `Firefox schreibt nur Logs, wenn es aktiviert ist: about:logging öffnen, "In Datei protokollieren" wählen und als Pfad den Ordner firefox im Logy-Konfigurationsordner angeben.`},
-			{ID: "roblox", Name: "Roblox", Enabled: true, Color: "#e2231a",
-				Paths: []string{`~/.var/app/org.vinegarhq.Sober/data/sober/appData/logs/*.log`, `~/.local/share/vinegar/logs/*.log`}},
-			{ID: "minecraft", Name: "Minecraft", Enabled: true, Color: "#62b47a",
-				Paths: []string{`~/.minecraft/logs/latest.log`, `~/.minecraft/logs/debug.log`}},
-		}
-	}
-	return c
+	return Config{Version: ConfigVersion, Port: DefaultPort, SystemLogs: true, AutoDetect: true,
+		ArchiveDays: 30, MaxEntries: 200000, MaxFiles: 5}
 }
+
+// IconsDir caches application icons.
+func IconsDir() string { return filepath.Join(Dir(), "icons") }
+
+// ArchiveDir holds archived sessions.
+func ArchiveDir() string { return filepath.Join(Dir(), "archive") }
 
 // Load reads the config file, creating it with defaults if it does not exist.
 func Load(path string) (Config, error) {
@@ -95,6 +89,24 @@ func Load(path string) (Config, error) {
 	}
 	if c.MaxFiles <= 0 {
 		c.MaxFiles = 5
+	}
+	if c.Version < 2 {
+		// v0.1/v0.2 preconfigured Firefox, Roblox and Minecraft; they are now
+		// detected automatically when running.
+		kept := c.Sources[:0]
+		for _, s := range c.Sources {
+			if s.ID != "firefox" && s.ID != "roblox" && s.ID != "minecraft" {
+				kept = append(kept, s)
+			}
+		}
+		c.Sources = kept
+		c.AutoDetect = true
+		c.ArchiveDays = 30
+		c.Version = ConfigVersion
+		_ = Save(path, c)
+	}
+	if c.ArchiveDays <= 0 {
+		c.ArchiveDays = 30
 	}
 	return c, nil
 }
