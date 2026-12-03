@@ -980,6 +980,7 @@ function onFilterChange() {
 
 function setTheme(t) {
   document.documentElement.dataset.theme = t;
+  if (sky.redraw) sky.redraw();
   $("btnTheme").innerHTML = icon(t === "light" ? "moon" : "sun");
 }
 
@@ -1108,10 +1109,111 @@ function setupEvents() {
   });
 }
 
+
+// ---------- AQX effects: sky, magnetic buttons, tilting glass cards ----------
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const finePointer = matchMedia("(hover: hover) and (pointer: fine)").matches;
+
+// Slow white dots on black; near dots follow the pointer a little.
+function sky() {
+  const canvas = document.querySelector(".aqx-sky");
+  const ctx = canvas && canvas.getContext("2d");
+  if (!ctx) return;
+  let dots = [], frame = 0, width = 0, height = 0, px = 0, py = 0, tx = 0, ty = 0, last = 0;
+  const resize = () => {
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    width = innerWidth; height = innerHeight;
+    canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    const count = Math.min(110, Math.floor(width / 12));
+    dots = Array.from({ length: count }, () => ({
+      x: Math.random() * width, y: Math.random() * height, r: Math.random() * 1.25 + 0.25,
+      vx: (Math.random() - 0.5) * 0.12, vy: (Math.random() - 0.5) * 0.12,
+      a: Math.random() * 0.45 + 0.12, z: Math.random() * 0.9 + 0.1,
+    }));
+    draw();
+  };
+  const draw = () => {
+    ctx.clearRect(0, 0, width, height);
+    if (document.documentElement.dataset.theme === "light") return;
+    ctx.fillStyle = "#fff";
+    px += (tx - px) * 0.04; py += (ty - py) * 0.04;
+    for (const d of dots) {
+      if (!reducedMotion) {
+        d.x += d.vx; d.y += d.vy;
+        if (d.x < 0) d.x = width; if (d.x > width) d.x = 0;
+        if (d.y < 0) d.y = height; if (d.y > height) d.y = 0;
+      }
+      ctx.globalAlpha = d.a;
+      ctx.beginPath();
+      ctx.arc(d.x + px * d.z * 26, d.y + py * d.z * 18, d.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
+  // ~30 fps is plenty for slow dots and keeps the CPU quiet while reading logs.
+  const loop = (t) => {
+    if (t - last > 33) { draw(); last = t; }
+    frame = requestAnimationFrame(loop);
+  };
+  addEventListener("resize", resize);
+  if (finePointer && !reducedMotion) {
+    addEventListener("pointermove", (e) => { tx = e.clientX / width - 0.5; ty = e.clientY / height - 0.5; }, { passive: true });
+  }
+  document.addEventListener("visibilitychange", () => {
+    cancelAnimationFrame(frame);
+    if (!document.hidden && !reducedMotion) frame = requestAnimationFrame(loop);
+  });
+  sky.redraw = draw;
+  resize();
+  if (!reducedMotion) frame = requestAnimationFrame(loop);
+}
+
+// Primary buttons drift a little towards the pointer (works for buttons added later).
+function magnet() {
+  if (!finePointer || reducedMotion) return;
+  let current = null;
+  const reset = (b) => { b.style.removeProperty("--tx"); b.style.removeProperty("--ty"); };
+  document.addEventListener("pointermove", (e) => {
+    const b = e.target.closest && e.target.closest(".btn.primary:not(:disabled), .jump");
+    if (current && current !== b) { reset(current); current = null; }
+    if (!b) return;
+    current = b;
+    const r = b.getBoundingClientRect();
+    b.style.setProperty("--tx", `${((e.clientX - r.left - r.width / 2) * 0.18).toFixed(1)}px`);
+    b.style.setProperty("--ty", `${((e.clientY - r.top - r.height / 2) * 0.28).toFixed(1)}px`);
+  }, { passive: true });
+  document.addEventListener("pointerleave", () => current && reset(current));
+}
+
+// Glass cards: the highlight follows the pointer, bigger cards lean towards it.
+function tilt() {
+  if (!finePointer || reducedMotion) return;
+  const GLOW = ".src, .arc, .mtarget, .tcard, .mvar";
+  const TILT = ".arc, .mtarget, .tcard";
+  let current = null;
+  const clear = (c) => { for (const n of ["--rx", "--ry", "--gx", "--gy"]) c.style.removeProperty(n); };
+  document.addEventListener("pointermove", (e) => {
+    const c = e.target.closest && e.target.closest(GLOW);
+    if (current && current !== c) { clear(current); current = null; }
+    if (!c || e.pointerType !== "mouse") return;
+    current = c;
+    const r = c.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
+    c.style.setProperty("--gx", `${((x + 0.5) * 100).toFixed(1)}%`);
+    c.style.setProperty("--gy", `${((y + 0.5) * 100).toFixed(1)}%`);
+    if (c.matches(TILT)) {
+      const max = Math.min(4, 700 / Math.max(r.width, r.height));
+      c.style.setProperty("--ry", `${(x * max * 2).toFixed(2)}deg`);
+      c.style.setProperty("--rx", `${(-y * max * 2).toFixed(2)}deg`);
+    }
+  }, { passive: true });
+}
+
 // ---------- init ----------
 async function init() {
-  setTheme(store.get("theme", null) || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
+  setTheme(store.get("theme", "dark"));
   setupEvents();
+  sky(); magnet(); tilt();
   state.info = await api("/api/info");
   const st = await api("/api/settings");
   state.info.archiveDays = st.archiveDays;

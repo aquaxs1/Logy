@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -27,6 +28,11 @@ import (
 
 //go:embed web
 var webFS embed.FS
+
+func init() {
+	// Schriften der Oberfläche (nicht in Gos eingebauter MIME-Tabelle).
+	_ = mime.AddExtensionType(".woff2", "font/woff2")
+}
 
 // Server bundles everything the HTTP layer needs.
 type Server struct {

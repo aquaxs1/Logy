@@ -1,0 +1,4 @@
+Schriften aus dem AQX-Kit, alle unter der SIL Open Font License 1.1 (https://openfontlicense.org):
+- Bodoni Moda   (Owen Earl / indestructible type*)
+- Inter Tight   (Rasmus Andersson)
+- JetBrains Mono (JetBrains)
