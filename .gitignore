@@ -6,3 +6,4 @@
 /mod/build/
 /mod/.gradle/
 /internal/modbuilder/mods/*.jar
+/Logy/
