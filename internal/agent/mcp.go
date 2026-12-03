@@ -17,6 +17,7 @@ import (
 	"github.com/aquaxs1/logy/internal/collect"
 	"github.com/aquaxs1/logy/internal/config"
 	"github.com/aquaxs1/logy/internal/logs"
+	"github.com/aquaxs1/logy/internal/mclive"
 	"github.com/aquaxs1/logy/internal/modbuilder"
 	"github.com/aquaxs1/logy/internal/netmon"
 )
@@ -30,6 +31,7 @@ type Server struct {
 	Manager *collect.Manager
 	Archive *archive.Archive
 	Net     *netmon.Monitor
+	MC      *mclive.Hub
 	Version string
 }
 
@@ -203,6 +205,9 @@ func toolDefs() []toolDef {
 		{Name: "list_connections", Title: "Netzwerkverbindungen", Annotations: readOnly(),
 			Description: "Aktuelle Netzwerkverbindungen pro App (Gegenstelle, Hostname, Port, Dienst, Dauer) sowie Download/Upload pro Sekunde. Nur Metadaten, keine Inhalte. Verbindungs-Ereignisse stehen außerdem in der Quelle 'network'.",
 			InputSchema: obj(map[string]any{"app": str("Optional: nur Verbindungen von Apps, deren Name dies enthält.")})},
+		{Name: "list_minecraft_sessions", Title: "Minecraft-Sitzungen", Annotations: readOnly(),
+			Description: "Live verbundene Minecraft-Clients und -Server (über die Logy-Mod): Spieler/Servername, Version, Loader, Mods, verbundener Server, Anzahl Logzeilen/Pakete/Fehler. Die Logs stehen in der Quelle 'minecraft'; Kanal '<Label> · Spiel' bzw. '<Label> · Pakete'.",
+			InputSchema: obj(map[string]any{})},
 		{Name: "list_minecraft_targets", Title: "Minecraft-Installationen", Annotations: readOnly(),
 			Description: "Findet Minecraft-Installationen, Launcher-Instanzen und bekannte Server mit Version, Mod-Loader und ob der Logy-Paket-Logger installiert ist.",
 			InputSchema: obj(map[string]any{})},
@@ -337,6 +342,12 @@ func (s *Server) CallTool(name string, args json.RawMessage) (string, error) {
 		fmt.Fprintf(&b, "%d Verbindungen.\n", count)
 		return b.String(), nil
 
+	case "list_minecraft_sessions":
+		if s.MC == nil {
+			return "[]", nil
+		}
+		return jsonText(s.MC.Sessions()), nil
+
 	case "list_minecraft_targets":
 		return jsonText(map[string]any{"variants": modbuilder.Variants(), "targets": modbuilder.Targets(s.Manager.Config().ServerDirs)}), nil
 
@@ -352,6 +363,7 @@ func (s *Server) CallTool(name string, args json.RawMessage) (string, error) {
 			return "", err
 		}
 		opt := modbuilder.DefaultOptions()
+		opt.LogyPort = s.Manager.Config().Port
 		if a.Content != nil {
 			opt.Content = *a.Content
 		}
@@ -378,11 +390,7 @@ func (s *Server) CallTool(name string, args json.RawMessage) (string, error) {
 		if a.Kind == "server" {
 			s.Manager.AddServerDir(a.Dir)
 		}
-		paths := []string{filepath.Join(a.Dir, "logs", "latest.log"), logPath}
-		if _, _, err := s.Manager.EnsureSource("Minecraft · "+filepath.Base(a.Dir), paths); err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Installiert: %s\nPakete werden nach %s geschrieben, sobald Minecraft (mit Fabric Loader) startet.", jar, logPath), nil
+		return fmt.Sprintf("Installiert: %s\nSobald Minecraft (mit Fabric Loader) startet, meldet sich die Mod live bei Logy (Reiter/Quelle 'minecraft', siehe list_minecraft_sessions). Zusätzlich schreibt sie die Pakete nach %s.", jar, logPath), nil
 
 	case "list_installed_apps":
 		var a struct {

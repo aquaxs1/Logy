@@ -3,11 +3,14 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
+	"github.com/aquaxs1/logy/internal/mclive"
 	"github.com/aquaxs1/logy/internal/modbuilder"
 )
 
@@ -51,36 +54,20 @@ func (s *Server) handleModInstall(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("Zielordner existiert nicht: "+req.Dir))
 		return
 	}
+	if _, port, err := net.SplitHostPort(s.Addr); err == nil {
+		req.Options.LogyPort, _ = strconv.Atoi(port)
+	}
+	req.Options.LiveLink = true
 	jar, logPath, err := modbuilder.Install(req.Dir, req.Variant, req.Options)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	res := map[string]any{"jar": jar, "log": logPath}
 	if req.Kind == "server" {
 		s.Manager.AddServerDir(req.Dir)
-		name := "Minecraft-Server"
-		if req.Name != "" {
-			name = "Server " + req.Name
-		}
-		src, added, err := s.Manager.EnsureSource(name, []string{
-			filepath.Join(req.Dir, "logs", "latest.log"), logPath})
-		if err == nil {
-			res["source"], res["sourceAdded"] = src, added
-		}
-	} else if !isDefaultMinecraft(req.Dir) {
-		// Launcher-Instanzen: eigener Reiter (der Standardordner gehört zum Minecraft-Reiter).
-		name := "Minecraft"
-		if req.Name != "" {
-			name = "Minecraft · " + req.Name
-		}
-		src, added, err := s.Manager.EnsureSource(name, []string{
-			filepath.Join(req.Dir, "logs", "latest.log"), logPath})
-		if err == nil {
-			res["source"], res["sourceAdded"] = src, added
-		}
 	}
-	writeJSON(w, http.StatusOK, res)
+	// Die Mod meldet sich beim Start selbst bei Logy (Reiter "Minecraft").
+	writeJSON(w, http.StatusOK, map[string]any{"jar": jar, "log": logPath, "tab": mclive.SourceName})
 }
 
 func isDefaultMinecraft(dir string) bool {

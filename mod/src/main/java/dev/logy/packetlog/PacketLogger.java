@@ -65,9 +65,13 @@ public final class PacketLogger {
         public int maxFileMB = 200;
         public List<String> include = new ArrayList<>();
         public List<String> exclude = new ArrayList<>();
+        /** Live-Verbindung zur Logy-App auf diesem PC. */
+        public boolean liveLink = true;
+        public int logyPort = 7878;
     }
 
-    private static synchronized void start() {
+    /** Startet den Logger (idempotent); wird vom Mod-Initializer und beim ersten Paket aufgerufen. */
+    public static synchronized void start() {
         if (started) return;
         started = true;
         config = loadConfig();
@@ -135,8 +139,11 @@ public final class PacketLogger {
             if (p.get(HANDLER_NAME) != null) return;
             p.addBefore(ctx.name(), HANDLER_NAME, new Handler(connection));
             boolean clientSide = connection.getReceiving() == PacketFlow.CLIENTBOUND;
-            line("INFO", "Verbindung", (clientSide ? "Client verbunden mit Server " : "Client verbunden von ")
-                    + addr(ctx.channel().remoteAddress()));
+            String a = addr(ctx.channel().remoteAddress());
+            String msg = (clientSide ? "Client verbunden mit Server " : "Client verbunden von ") + a;
+            line("INFO", "Verbindung", msg);
+            LogyLink.connectionOpened(clientSide, a);
+            LogyLink.packet("INFO", "Verbindung", msg);
         } catch (Throwable t) {
             line("ERROR", "Logy", "Konnte Verbindung nicht überwachen: " + t);
         }
@@ -177,13 +184,18 @@ public final class PacketLogger {
 
         @Override
         public void channelInactive(ChannelHandlerContext ctx) throws Exception {
-            line("WARN", "Verbindung", "Verbindung getrennt: " + addr(ctx.channel().remoteAddress()));
+            String msg = "Verbindung getrennt: " + addr(ctx.channel().remoteAddress());
+            line("WARN", "Verbindung", msg);
+            LogyLink.connectionClosed(clientSide);
+            LogyLink.packet("WARN", "Verbindung", msg);
             super.channelInactive(ctx);
         }
 
         @Override
         public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) throws Exception {
-            line("ERROR", "Verbindung", "Netzwerkfehler (" + addr(ctx.channel().remoteAddress()) + "): " + cause);
+            String msg = "Netzwerkfehler (" + addr(ctx.channel().remoteAddress()) + "): " + cause;
+            line("ERROR", "Verbindung", msg);
+            LogyLink.packet("ERROR", "Verbindung", msg);
             super.exceptionCaught(ctx, cause);
         }
     }
@@ -214,6 +226,7 @@ public final class PacketLogger {
             if (!c.isEmpty()) sb.append("  ").append(c);
         }
         line(level, dir, sb.toString());
+        LogyLink.packet(level, dir, sb.toString());
     }
 
     private static boolean matches(List<Pattern> pats, String key) {
@@ -282,6 +295,7 @@ public final class PacketLogger {
             long d = DROPPED.getAndSet(0);
             if (d > 0) sb.append(". ").append(d).append(" Zeilen verworfen (zu viel Verkehr)");
             line("DEBUG", "Statistik", sb.toString());
+            LogyLink.packet("DEBUG", "Statistik", sb.toString());
         }
     }
 

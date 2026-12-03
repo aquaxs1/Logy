@@ -59,6 +59,7 @@ type Filter struct {
 	Sources       []string  `json:"sources,omitempty"`
 	Levels        []string  `json:"levels,omitempty"`
 	MinLevel      string    `json:"minLevel,omitempty"`
+	Channel       string    `json:"channel,omitempty"` // Präfix des Kanals, z.B. "Client Steve"
 	Search        string    `json:"search,omitempty"`
 	Regex         bool      `json:"regex,omitempty"`
 	CaseSensitive bool      `json:"caseSensitive,omitempty"`
@@ -108,6 +109,16 @@ func (f Filter) Compile() (Matcher, error) {
 		}
 		if minRank > 0 && LevelRank(e.Level) < minRank {
 			return false
+		}
+		if f.Channel != "" {
+			// "Client Steve" = Präfix, "* · Pakete" = Endung, "Client Steve · Pakete" = beides
+			if strings.HasPrefix(f.Channel, "*") {
+				if !strings.HasSuffix(e.Channel, f.Channel[1:]) {
+					return false
+				}
+			} else if !strings.HasPrefix(e.Channel, f.Channel) {
+				return false
+			}
 		}
 		if !f.Since.IsZero() && e.Time.Before(f.Since) {
 			return false

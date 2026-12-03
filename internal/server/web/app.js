@@ -35,6 +35,9 @@ const state = {
   pending: 0,
   clearedAt: {},
   matcher: () => true,
+  mcSession: "",        // Minecraft tab: label of the selected session ("" = all)
+  mcStream: "",         // "", "Spiel", "Pakete", "Sitzung"
+  mcSessions: [],
   queryToken: 0,
 };
 
@@ -78,6 +81,7 @@ function srcIconHTML(s, cls = "") {
   const fallback = s.kind === "system" ? (state.info && state.info.platform === "windows" ? "monitor" : "terminal")
     : s.kind === "manual" && !s.exe ? "folder" : "app-window";
   if (s.kind === "network") return icon("activity", cls);
+  if (s.kind === "minecraft") return icon("pickaxe", cls);
   if (s.kind === "system" || s.hasIcon === false) return icon(fallback, cls);
   return `<img class="${cls}" src="/api/icons/${encodeURIComponent(s.id)}" alt="" loading="lazy" onerror="this.outerHTML='${icon(fallback, cls).replace(/"/g, "&quot;")}'">`;
 }
@@ -102,6 +106,8 @@ function filterParams(extra = {}) {
   if (state.caseSensitive) p.set("case", "1");
   const since = rangeSince();
   if (since) p.set("since", String(since));
+  const ch = mcChannel();
+  if (ch) p.set("channel", ch);
   for (const [k, v] of Object.entries(extra)) p.set(k, v);
   return archiveParam(p);
 }
@@ -116,8 +122,10 @@ function buildMatcher() {
     } else if (state.caseSensitive) { const n = state.search; text = (s) => s.includes(n); }
     else { const n = state.search.toLowerCase(); text = (s) => s.toLowerCase().includes(n); }
   }
+  const ch = mcChannel();
   state.matcher = (e) => {
     if (state.active !== "all" && e.source !== state.active) return false;
+    if (ch && !(ch.startsWith("*") ? (e.channel || "").endsWith(ch.slice(1)) : (e.channel || "").startsWith(ch))) return false;
     if (!state.levels.has(e.level)) return false;
     const since = rangeSince();
     if (since && new Date(e.time).getTime() < since) return false;
@@ -174,6 +182,7 @@ function renderTabs() {
       (errs ? `<span class="err" title="Fehler">${errs > 999 ? "999+" : errs}</span>` : "");
     if (s) {
       b.title = s.kind === "system" ? "Systemprotokolle" : s.kind === "network" ? "Netzwerkverbindungen (geöffnet/getrennt)"
+        : s.kind === "minecraft" ? (s.running ? "Minecraft live verbunden (Logy-Mod)" : "Minecraft (Logy-Mod) – keine aktive Sitzung")
         : state.archive ? s.name
         : (s.available ? (s.running ? "läuft · " : "beendet · ") + s.resolvedFiles.join("\n") : "Keine Log-Dateien gefunden – in den Einstellungen anpassen");
     }
@@ -193,11 +202,13 @@ function renderTabs() {
 
 function selectTab(id) {
   if (!$("trafficView").hidden) closeTraffic();
+  if (id !== state.active) { state.mcSession = ""; state.mcStream = ""; }
   if (id !== "all" && !allSources().some((s) => s.id === id)) id = "all";
   state.active = id;
   if (!state.archive) store.set("active", id);
   renderTabs();
   renderLevelChips();
+  updateMcPanel();
   reload();
 }
 
@@ -245,6 +256,7 @@ function emptyState() {
   const filtered = state.search || state.levels.size !== LEVELS.length || state.range;
   if (filtered) return { ic: "search", title: "Keine Treffer", text: "Für die aktuelle Suche bzw. die Filter gibt es keine Einträge." };
   if (state.archive) return { ic: "archive", title: "Keine Einträge", text: "Diese archivierte Sitzung enthält für die Auswahl keine Einträge." };
+  if (src && src.kind === "minecraft") return { ic: "pickaxe", title: "Noch keine Minecraft-Daten", text: state.mcSessions.length ? "Für diese Auswahl gibt es keine Einträge." : "Sobald Minecraft mit der Logy-Mod startet, erscheinen hier Sitzung, Spiel-Logs und Pakete.", actions: state.mcSessions.length ? null : [["blocks", "Mod-Builder öffnen", openModBuilder]] };
   if (src && src.kind === "network") return { ic: "activity", title: "Noch keine Verbindungsereignisse", text: "Hier erscheint, wann eine App eine Verbindung öffnet oder trennt.", actions: [["activity", "Datenverkehr anzeigen", openTraffic]] };
   if (src && src.kind !== "system" && !src.available) {
     return {
@@ -491,7 +503,7 @@ async function enterArchive(a) {
   const r = await api("/api/stats?archive=" + encodeURIComponent(a.id));
   state.stats = r.sources || {};
   state.active = "all";
-  renderTabs(); renderLevelChips(); reload();
+  renderTabs(); renderLevelChips(); updateMcPanel(); reload();
 }
 
 function leaveArchive() {
@@ -609,7 +621,7 @@ function renderSourceList() {
   const open = new Set([...el.querySelectorAll(".src.open")].map((x) => x.dataset.id));
   el.innerHTML = "";
   for (const s of state.sources) {
-    if (s.kind === "system" || s.kind === "network") continue;
+    if (s.kind === "system" || s.kind === "network" || s.kind === "minecraft") continue;
     const div = document.createElement("div");
     div.className = "src" + (open.has(s.id) ? " open" : "");
     div.dataset.id = s.id;
@@ -923,7 +935,7 @@ async function modInstall() {
     const r = await api("/api/modbuilder/install", { method: "POST", body: JSON.stringify({ dir: t.dir, name: t.name, kind: t.kind, variant: mod.variant, options: modOptions() }) });
     modResult(true, `<p>${icon("circle-check")} <b>Mod gebaut und installiert.</b></p>
       <p class="muted small">Datei: <code>${esc(r.jar)}</code></p>
-      <p>Starte ${t.kind === "server" ? "den Server" : "Minecraft mit dem Fabric-Profil"}. Die Pakete erscheinen dann in Logy im Reiter <b>${esc(r.source ? r.source.name : "Minecraft")}</b> (Kanal <code>logy-packets.log</code>).</p>`);
+      <p>Starte ${t.kind === "server" ? "den Server" : "Minecraft mit dem Fabric-Profil"}. Die Mod meldet sich dann automatisch bei Logy: Im Reiter <b>Minecraft</b> erscheinen Sitzung, Spiel-Logs und Pakete live.</p>`);
     await refreshSources();
     mod.data = await api("/api/modbuilder");
     mod.target = mod.data.targets.find((x) => x.id === t.id) || t;
@@ -954,6 +966,85 @@ async function modAddDir(kind) {
     if (mod.target && mod.target.variant) mod.variant = mod.target.variant;
     renderModBuilder();
   } catch (e) { toast("Fehler: " + e.message, "circle-alert"); }
+}
+
+
+// ---------- Minecraft tab (live data from the Logy mod) ----------
+let mcTimer = null;
+function mcChannel() {
+  if (state.active !== "minecraft") return "";
+  if (state.mcSession && state.mcStream) return state.mcSession + " · " + state.mcStream;
+  if (state.mcSession) return state.mcSession + " ";
+  if (state.mcStream) return "* · " + state.mcStream;
+  return "";
+}
+
+function isMcTab() {
+  const s = sourceById(state.active);
+  return !!s && s.kind === "minecraft";
+}
+
+function updateMcPanel() {
+  const show = isMcTab() && !state.archive;
+  $("mcPanel").hidden = !isMcTab();
+  $("mcSessions").hidden = !show;
+  clearInterval(mcTimer); mcTimer = null;
+  document.querySelectorAll("#mcStream button").forEach((b) => b.classList.toggle("on", b.dataset.s === state.mcStream));
+  if (show) { refreshMc(); mcTimer = setInterval(refreshMc, 3000); }
+}
+
+function fmtDur(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return s + " s";
+  if (s < 3600) return Math.floor(s / 60) + " min";
+  return Math.floor(s / 3600) + " h " + Math.floor((s % 3600) / 60) + " min";
+}
+
+async function refreshMc() {
+  let r;
+  try { r = await api("/api/minecraft"); } catch { return; }
+  state.mcSessions = r.sessions || [];
+  const el = $("mcSessions");
+  if (!state.mcSessions.length) {
+    el.innerHTML = `<div class="mc-empty">${icon("pickaxe")}<div><b>Noch keine Minecraft-Sitzung verbunden.</b><br>Installiere die Logy-Mod über den <a href="#" id="mcOpenBuilder">Mod-Builder</a> und starte Minecraft (oder deinen Server) mit Fabric. Die Mod meldet sich dann automatisch hier.</div></div>`;
+    const a = $("mcOpenBuilder"); if (a) a.onclick = (e) => { e.preventDefault(); openModBuilder(); };
+    return;
+  }
+  el.innerHTML = state.mcSessions.map((x) => {
+    const client = x.side === "client";
+    const dur = fmtDur((x.active ? Date.now() : new Date(x.ended || x.lastSeen).getTime()) - new Date(x.started).getTime());
+    const where = client ? (x.remote ? (/127\.0\.0\.1|localhost|local/.test(x.remote) ? "Einzelspieler / LAN (" + x.remote + ")" : x.remote) : "Hauptmenü")
+      : `${x.connections} Verbindung${x.connections === 1 ? "" : "en"} · Port ${x.port || "25565"}`;
+    const facts = [
+      ["Version", `Minecraft ${x.version}`],
+      ["Loader", `${x.loader} ${x.loaderVersion} · ${x.mods} Mods`],
+      [client ? "Verbunden" : "Spieler", where],
+      ...(client ? [] : [["Welt", x.world || "–"]]),
+      ["Gestartet", `${fmtClock(x.started)} · ${dur}`],
+    ];
+    return `<button class="mcs${x.active ? "" : " ended"}${state.mcSession === x.label ? " sel" : ""}" data-label="${esc(x.label)}" title="${esc(x.gameDir)}">
+      <div class="mcs-head"><span class="kind">${icon(client ? "gamepad-2" : "server")}</span>
+        <span class="t"><small>${client ? "Client" : "Server"}${x.player && !client ? "" : ""}</small><b>${esc(client ? (x.player || "Unbekannter Spieler") : x.label.replace(/^Server /, ""))}</b></span>
+        <span class="live${x.active ? "" : " off"}">${x.active ? "live" : "beendet"}</span></div>
+      <div class="mcs-facts">${facts.map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join("")}</div>
+      <div class="mcs-count"><span class="badge">${num(x.lines)} Logzeilen</span><span class="badge">${num(x.packets)} Pakete</span>${x.errors ? `<span class="badge err">${num(x.errors)} Fehler</span>` : ""}</div>
+    </button>`;
+  }).join("");
+  el.querySelectorAll(".mcs").forEach((b) => {
+    b.onclick = () => {
+      state.mcSession = state.mcSession === b.dataset.label ? "" : b.dataset.label;
+      el.querySelectorAll(".mcs").forEach((x) => x.classList.toggle("sel", x.dataset.label === state.mcSession));
+      mcFilterInfo(); reload();
+    };
+  });
+  mcFilterInfo();
+}
+
+function mcFilterInfo() {
+  const parts = [];
+  if (state.mcSession) parts.push(state.mcSession);
+  if (state.mcStream) parts.push({ Spiel: "nur Spiel-Log", Pakete: "nur Pakete", Sitzung: "nur Sitzungsereignisse" }[state.mcStream]);
+  $("mcFilterInfo").textContent = parts.length ? "Filter: " + parts.join(" · ") + " – Karte erneut klicken zum Aufheben" : "Karte anklicken, um nur diese Sitzung zu zeigen";
 }
 
 // ---------- agent dialog ----------
@@ -1065,6 +1156,9 @@ function setupEvents() {
   $("tFilter").addEventListener("input", refreshTraffic);
   $("tOnlyApps").onchange = refreshTraffic;
   $("btnModBuilder").onclick = openModBuilder;
+  document.querySelectorAll("#mcStream button").forEach((b) => {
+    b.onclick = () => { state.mcStream = b.dataset.s; updateMcPanel(); mcFilterInfo(); reload(); };
+  });
   $("modInstall").onclick = modInstall;
   $("modUninstall").onclick = modUninstall;
   $("modAddServer").onclick = () => modAddDir("server");
@@ -1188,8 +1282,8 @@ function magnet() {
 // Glass cards: the highlight follows the pointer, bigger cards lean towards it.
 function tilt() {
   if (!finePointer || reducedMotion) return;
-  const GLOW = ".src, .arc, .mtarget, .tcard, .mvar";
-  const TILT = ".arc, .mtarget, .tcard";
+  const GLOW = ".src, .arc, .mtarget, .tcard, .mvar, .mcs";
+  const TILT = ".arc, .mtarget, .tcard, .mcs";
   let current = null;
   const clear = (c) => { for (const n of ["--rx", "--ry", "--gx", "--gy"]) c.style.removeProperty(n); };
   document.addEventListener("pointermove", (e) => {
@@ -1223,6 +1317,7 @@ async function init() {
   if (state.active !== "all" && !sourceById(state.active)) state.active = "all";
   renderTabs();
   renderLevelChips();
+  updateMcPanel();
   await reload();
   connectStream();
   setInterval(refreshStats, 4000);

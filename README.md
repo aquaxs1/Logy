@@ -11,7 +11,7 @@ Logy ist eine Desktop-App mit eigenem Fenster, ohne Konsole und ohne Browser. Un
 - **Automatische App-Erkennung**: Jede geöffnete App bekommt einen eigenen Reiter mit ihrem Logo (aus der `.exe` bzw. dem Icon-Theme). Ein grüner Punkt zeigt, dass sie läuft. Ganz links steht „Alle“ (alles zusammen, zeitlich sortiert), daneben das System.
 - **Frische Logs bei jedem Start**: Die Live-Ansicht zeigt nur, was seit dem Öffnen von Logy passiert ist. Die vorherige Sitzung wandert beim Start ins **Archiv** und wird dort 30 Tage aufbewahrt (einstellbar). Ältere Zeilen, die beim Start schon in den Log-Dateien standen, landen dort als „Vor dem Start“. Archivierte Sitzungen lassen sich genauso durchsuchen, filtern, kopieren und herunterladen.
 - **Datenverkehr**: Zeigt, welche App gerade mit welchem Server verbunden ist (Hostname, IP, Port, Dienst, Dauer), dazu Download und Upload als Live-Diagramm. Das Öffnen und Trennen von Verbindungen landet zusätzlich im Reiter „Netzwerk“.
-- **Minecraft-Paket-Logger (Mod-Builder)**: Logy baut eine Fabric-Mod und installiert sie mit einem Klick. Sie schreibt jedes Paket zwischen Minecraft-Client und -Server lesbar mit (Chat, Logins, Kicks, Befehle …).
+- **Minecraft live (Mod-Builder)**: Logy baut eine Fabric-Mod und installiert sie mit einem Klick. Sobald Minecraft läuft, verbindet sie sich mit Logy. Im Reiter **Minecraft** siehst du dann jede Sitzung (Client oder Server, Spieler, Version, Loader, Mods, verbundener Server), alle Spiel-Logs von Client und Server und jedes Paket (Chat, Logins, Kicks, Befehle …).
 - **Live**: Neue Zeilen erscheinen sofort, die Ansicht lässt sich pausieren.
 - **Suchen**: Volltext, optional als regulärer Ausdruck (`.*`) und mit Groß-/Kleinschreibung (`Aa`). Treffer werden hervorgehoben.
 - **Filtern**: nach Level (Fatal, Fehler, Warnung, Info, Debug, Trace; Doppelklick zeigt nur ein Level) und nach Zeitraum.
@@ -106,7 +106,7 @@ Der Button **Datenverkehr** zeigt alle offenen Netzwerkverbindungen, gruppiert n
 - UDP-Sockets werden nur für erkannte Apps angezeigt, sonst wäre die Liste voller System-Sockets.
 - Abschalten lässt sich die Überwachung unter Einstellungen → Allgemein.
 
-## Minecraft-Paket-Logger (Mod-Builder)
+## Minecraft live (Mod-Builder)
 
 Was Minecraft-Server und -Client austauschen, ist auf dem Netzwerk verschlüsselt und komprimiert. Deshalb liest die Logy-Mod die Pakete **im Spiel selbst** mit, nachdem sie entschlüsselt und dekodiert wurden.
 
@@ -116,7 +116,20 @@ Was Minecraft-Server und -Client austauschen, ist auf dem Netzwerk verschlüssel
 4. Wähle die Optionen: empfangene und/oder gesendete Pakete, Paketinhalt, häufige Pakete ausblenden (Bewegung, Chunks, Keep-Alive …), Statistik-Intervall und maximale Dateigröße.
 5. Klicke auf **Mod bauen & installieren**. Logy schreibt deine Einstellungen in die Mod, legt sie in den `mods`-Ordner (eine ältere Logy-Mod wird ersetzt) und richtet den passenden Reiter ein.
 
-Voraussetzung ist der **[Fabric Loader](https://fabricmc.net/use/)** auf dem Client, dem Server oder beiden; Fabric API wird nicht benötigt. Die Mod schreibt nach `logs/logy-packets.log`:
+Voraussetzung ist der **[Fabric Loader](https://fabricmc.net/use/)** auf dem Client, dem Server oder beiden; Fabric API wird nicht benötigt.
+
+### Der Reiter „Minecraft“
+
+Startet Minecraft oder ein Minecraft-Server mit der Mod **auf demselben PC**, meldet sich die Mod bei Logy (`http://127.0.0.1:7878/api/minecraft/events`). Daraufhin erscheint der Reiter **Minecraft**:
+
+- **Sitzungskarten** für jeden Client und Server, mit Live-/Beendet-Status. Client-Karten zeigen den Spielernamen, Minecraft- und Fabric-Version, die Anzahl der Mods, mit welchem Server der Client gerade verbunden ist und seit wann er läuft. Server-Karten zeigen Servername (MOTD), Welt, Port und offene Verbindungen. Dazu kommen jeweils die Zähler für Logzeilen, Pakete und Fehler.
+- **Alle Spiel-Logs** (dasselbe wie `latest.log`, inklusive Stacktraces), **alle Pakete** und **Sitzungsereignisse** (gestartet, beendet, abgestürzt), gefiltert über die Schalter *Alles / Spiel-Log / Pakete / Sitzungen*. Ein Klick auf eine Karte zeigt nur diese Sitzung.
+- Läuft Logy beim Spielstart noch nicht, puffert die Mod die letzten 5000 Ereignisse und schickt sie nach, sobald Logy erreichbar ist.
+- Meldet sich eine Sitzung 20 Sekunden lang nicht mehr, markiert Logy sie als beendet und vermerkt „Spiel beendet oder abgestürzt?“.
+
+Die Live-Verbindung geht nur zu Logy auf demselben Computer (127.0.0.1). Bei einem Server auf einem anderen Rechner bleibt dort die Datei `logs/logy-packets.log`.
+
+Zusätzlich schreibt die Mod alle Pakete nach `logs/logy-packets.log`:
 
 ```
 2026-12-02T20:37:59.123+01:00 INFO  [C→S] minecraft:chat  [message=Hallo Welt, …]
@@ -124,7 +137,7 @@ Voraussetzung ist der **[Fabric Loader](https://fabricmc.net/use/)** auf dem Cli
 2026-12-02T20:38:09.000+01:00 DEBUG [Statistik] Statistik 10s: 523 empfangen, 120 gesendet, 480 ausgeblendet. Häufigste: …
 ```
 
-`S→C` heißt Server an Client, `C→S` Client an Server. Bei jedem Spielstart wird die Datei neu begonnen; die vorherige bleibt als `logy-packets.old.log` erhalten, frühere Sitzungen liegen außerdem im Logy-Archiv. Feineinstellungen sind auch nachträglich in `config/logy-packetlog.json` möglich, z.B. `include`/`exclude` mit Platzhaltern wie `*:move_*`.
+`S→C` heißt Server an Client, `C→S` Client an Server. Bei jedem Spielstart wird die Datei neu begonnen; die vorherige bleibt als `logy-packets.old.log` erhalten, frühere Sitzungen liegen außerdem im Logy-Archiv. Feineinstellungen sind auch nachträglich in `config/logy-packetlog.json` möglich, z.B. `include`/`exclude` mit Platzhaltern wie `*:move_*`, `liveLink` (Verbindung zu Logy an/aus) und `logyPort`.
 
 Der Quellcode der Mod liegt in `mod/`:
 
@@ -174,7 +187,8 @@ Läuft Logy bereits, leitet `logy mcp` alle Anfragen an diese Instanz weiter, so
 | `find_log_files` | Pfadmuster testen |
 | `list_installed_apps` / `add_installed_app` | Installierte Apps auflisten und als Reiter hinzufügen |
 | `list_connections` | Aktuelle Netzwerkverbindungen pro App und Datenrate |
-| `list_minecraft_targets` / `install_packet_logger` | Minecraft-Installationen finden und den Paket-Logger installieren |
+| `list_minecraft_sessions` | Live verbundene Minecraft-Clients und -Server mit Spieler, Version, Loader, Zählern |
+| `list_minecraft_targets` / `install_packet_logger` | Minecraft-Installationen finden und die Logy-Mod installieren |
 | `add_source` / `update_source` / `remove_source` | Reiter verwalten (auch Pfade erkannter Apps korrigieren) |
 
 ## REST-API
@@ -191,6 +205,7 @@ Läuft Logy bereits, leitet `logy mcp` alle Anfragen an diese Instanz weiter, so
 | `GET /api/installed`, `POST /api/installed/{id}` | Installierte Apps |
 | `GET /api/icons/{id}` | App-Logo |
 | `GET /api/traffic` | Verbindungen und Datenrate |
+| `GET /api/minecraft`, `POST /api/minecraft/events` | Minecraft-Sitzungen bzw. Empfang von der Mod |
 | `GET /api/modbuilder`, `POST /api/modbuilder/install`, `GET /api/modbuilder/download` | Mod-Builder |
 | `GET/PUT /api/settings` | Aufbewahrung, App-Erkennung, Systemlogs |
 | `POST /mcp` | MCP (JSON-RPC 2.0) |

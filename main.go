@@ -25,6 +25,7 @@ import (
 	"github.com/aquaxs1/logy/internal/config"
 	"github.com/aquaxs1/logy/internal/gui"
 	"github.com/aquaxs1/logy/internal/logs"
+	"github.com/aquaxs1/logy/internal/mclive"
 	"github.com/aquaxs1/logy/internal/netmon"
 	"github.com/aquaxs1/logy/internal/server"
 )
@@ -157,9 +158,10 @@ func startApp(ctx context.Context, cfgPath string, cfg config.Config, ln net.Lis
 	}
 	mgr := collect.NewManager(sink, cfgPath, cfg)
 	nm := &netmon.Monitor{Store: store, Resolve: mgr.AppForExe, Enabled: func() bool { return !mgr.Config().NetworkOff }}
-	mcp := &agent.Server{Store: store, Manager: mgr, Archive: arch, Net: nm, Version: version}
+	mc := mclive.NewHub(store, func(active, _ bool) { mgr.SetLive(mclive.SourceID, mclive.SourceName, active) })
+	mcp := &agent.Server{Store: store, Manager: mgr, Archive: arch, Net: nm, MC: mc, Version: version}
 	a := &app{store: store, manager: mgr, mcp: mcp, addr: ln.Addr().String(), archive: arch}
-	srv := &server.Server{Store: store, Manager: mgr, MCP: mcp, Archive: arch, Net: nm, Version: version, Addr: a.addr}
+	srv := &server.Server{Store: store, Manager: mgr, MCP: mcp, Archive: arch, Net: nm, MC: mc, Version: version, Addr: a.addr}
 	a.srv = &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	mgr.Start(ctx)
 	nm.Start(ctx)

@@ -75,6 +75,8 @@ type Options struct {
 	MaxFileMB        int      `json:"maxFileMB"`
 	Include          []string `json:"include"`
 	Exclude          []string `json:"exclude"`
+	LiveLink         bool     `json:"liveLink"`
+	LogyPort         int      `json:"logyPort"`
 }
 
 // DefaultExclude hides very frequent packets (movement, chunks, keep-alive …).
@@ -91,7 +93,7 @@ var DefaultExclude = []string{
 // DefaultOptions returns the recommended settings.
 func DefaultOptions() Options {
 	return Options{Inbound: true, Outbound: true, Content: true, MaxContentLength: 400, SummarySeconds: 10,
-		MaxFileMB: 200, Exclude: DefaultExclude}
+		MaxFileMB: 200, Exclude: DefaultExclude, LiveLink: true, LogyPort: 7878}
 }
 
 // Build returns the mod jar for a variant with the given options embedded.
@@ -114,6 +116,9 @@ func Build(variant string, opt Options) ([]byte, string, error) {
 	}
 	if opt.MaxFileMB <= 0 {
 		opt.MaxFileMB = 200
+	}
+	if opt.LogyPort <= 0 {
+		opt.LogyPort = 7878
 	}
 	if opt.Include == nil {
 		opt.Include = []string{}

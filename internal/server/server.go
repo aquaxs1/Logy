@@ -23,6 +23,7 @@ import (
 	"github.com/aquaxs1/logy/internal/collect"
 	"github.com/aquaxs1/logy/internal/config"
 	"github.com/aquaxs1/logy/internal/logs"
+	"github.com/aquaxs1/logy/internal/mclive"
 	"github.com/aquaxs1/logy/internal/netmon"
 )
 
@@ -41,6 +42,7 @@ type Server struct {
 	MCP     *agent.Server
 	Archive *archive.Archive
 	Net     *netmon.Monitor
+	MC      *mclive.Hub
 	Version string
 	Addr    string // e.g. 127.0.0.1:7878
 }
@@ -74,6 +76,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", s.handlePutSettings)
 	mux.HandleFunc("GET /api/traffic", s.handleTraffic)
+	mux.HandleFunc("POST /api/minecraft/events", s.MC.HandleEvents)
+	mux.HandleFunc("GET /api/minecraft", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"sessions": s.MC.Sessions()})
+	})
 	mux.HandleFunc("GET /api/modbuilder", s.handleModBuilder)
 	mux.HandleFunc("POST /api/modbuilder/install", s.handleModInstall)
 	mux.HandleFunc("POST /api/modbuilder/uninstall", s.handleModUninstall)
@@ -225,6 +231,7 @@ func filterFromQuery(r *http.Request) (logs.Filter, error) {
 		Sources:       split("sources"),
 		Levels:        split("levels"),
 		MinLevel:      q.Get("minLevel"),
+		Channel:       q.Get("channel"),
 		Search:        q.Get("q"),
 		Regex:         q.Get("regex") == "1" || q.Get("regex") == "true",
 		CaseSensitive: q.Get("case") == "1" || q.Get("case") == "true",

@@ -91,6 +91,18 @@
 </section>
 
 <main class="content">
+  <section class="mc-panel" id="mcPanel" hidden>
+    <div class="mc-sessions" id="mcSessions"></div>
+    <div class="mc-bar">
+      <div class="seg" id="mcStream">
+        <button data-s="" class="on">Alles</button>
+        <button data-s="Spiel"><svg class="i"><use href="#i-scroll-text"/></svg>Spiel-Log</button>
+        <button data-s="Pakete"><svg class="i"><use href="#i-activity"/></svg>Pakete</button>
+        <button data-s="Sitzung"><svg class="i"><use href="#i-history"/></svg>Sitzungen</button>
+      </div>
+      <span class="muted small" id="mcFilterInfo"></span>
+    </div>
+  </section>
   <div class="log" id="log" tabindex="0">
     <div class="log-head">
       <span class="c-time">Zeit</span><span class="c-level">Level</span><span class="c-src">Quelle</span><span class="c-msg">Nachricht</span>
@@ -198,8 +210,8 @@
 <!-- Mod-Builder -->
 <dialog id="dlgMod" class="dialog wide">
   <div class="dialog-inner">
-    <div class="dialog-head"><h2><svg class="i"><use href="#i-blocks"/></svg>Mod-Builder · Minecraft-Paket-Logger</h2><button class="btn ghost icon" data-close><svg class="i"><use href="#i-x"/></svg></button></div>
-    <p class="muted">Logy baut eine <b>Fabric-Mod</b>, die jedes Paket zwischen Minecraft-Client und -Server lesbar mitschreibt (vor der Verschlüsselung) – Chat, Logins, Kicks, Inventar, Befehle … Die Mod schreibt nach <code>logs/logy-packets.log</code>, Logy zeigt das automatisch an. Benötigt den <b>Fabric Loader</b> (fabricmc.net/use) – auf dem Client, dem Server oder beiden.</p>
+    <div class="dialog-head"><h2><svg class="i"><use href="#i-blocks"/></svg>Mod-Builder · Logy für Minecraft</h2><button class="btn ghost icon" data-close><svg class="i"><use href="#i-x"/></svg></button></div>
+    <p class="muted">Logy baut eine <b>Fabric-Mod</b>, die jedes Paket zwischen Minecraft-Client und -Server lesbar mitschreibt (vor der Verschlüsselung) – Chat, Logins, Kicks, Inventar, Befehle … Läuft das Spiel, meldet sich die Mod <b>live bei Logy</b>: Im Reiter <b>Minecraft</b> siehst du Sitzung, Spieler, Version, alle Spiel-Logs von Client und Server und die Pakete. Zusätzlich schreibt sie <code>logs/logy-packets.log</code>. Benötigt den <b>Fabric Loader</b> (fabricmc.net/use) – auf dem Client, dem Server oder beiden.</p>
     <div class="mod-grid">
       <section>
         <h3><span class="step">1</span>Wo installieren?</h3>

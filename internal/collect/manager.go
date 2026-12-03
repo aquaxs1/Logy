@@ -29,6 +29,7 @@ const (
 	KindAuto   = "auto"   // detected running application
 	KindManual = "manual" // added by the user (app, folder or files)
 	KindNet    = "network"
+	KindLive   = "minecraft" // live data from the Logy Minecraft mod
 )
 
 // NetworkSourceID is the tab with connection events (see netmon).
@@ -154,6 +155,26 @@ func (m *Manager) addNetworkLocked() {
 		Enabled: true, Running: true, Available: true, Color: "#14b8a6"}}
 }
 
+// SetLive shows or updates the live Minecraft tab (fed by the mod, no files).
+// It replaces a file-based auto source with the same id to avoid duplicates.
+func (m *Manager) SetLive(id, name string, active bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.srcs[id]
+	if r == nil || r.info.Kind != KindLive {
+		if r != nil && r.cancel != nil {
+			r.cancel()
+		}
+		if r != nil && r.info.Kind == KindAuto {
+			m.store.RemoveSource(id)
+		}
+		r = &runtimeSource{info: SourceInfo{ID: id, Name: name, Kind: KindLive, Enabled: true, Available: true, Color: "#62b47a"}}
+		m.srcs[id] = r
+	}
+	r.info.Running = active
+	r.lastSeen = time.Now()
+}
+
 func (m *Manager) addManualLocked(s config.Source) {
 	if r, ok := m.srcs[s.ID]; ok && r.cancel != nil {
 		r.cancel()
@@ -226,6 +247,11 @@ func (m *Manager) detect() {
 			continue
 		}
 		r := m.srcs[id]
+		if r != nil && r.info.Kind == KindLive {
+			m.mu.Unlock()
+			seen[id] = true
+			continue // the mod delivers this app's logs live
+		}
 		needDiscover := r == nil || (len(r.info.Paths) == 0 && !isKnown && now.Sub(r.discovered) > time.Minute)
 		if r != nil {
 			r.info.Running, r.lastSeen = true, now
@@ -266,7 +292,7 @@ func (m *Manager) detect() {
 	stats := m.store.Stats()
 	m.mu.Lock()
 	for id, r := range m.srcs {
-		if r.info.Kind == KindSystem || r.info.Kind == KindNet || seen[id] {
+		if r.info.Kind == KindSystem || r.info.Kind == KindNet || r.info.Kind == KindLive || seen[id] {
 			continue
 		}
 		if r.info.Running && now.Sub(r.lastSeen) > 8*time.Second {
@@ -405,9 +431,15 @@ func (m *Manager) Sources() []SourceInfo {
 	m.mu.Unlock()
 	for i := range list {
 		s := &list[i]
-		if s.Kind != KindSystem && s.Kind != KindNet {
+		if s.Kind != KindSystem && s.Kind != KindNet && s.Kind != KindLive {
 			s.ResolvedFiles = ResolvePaths(s.Paths, maxFiles)
 			s.Available = len(s.ResolvedFiles) > 0
+		}
+		if s.ResolvedFiles == nil {
+			s.ResolvedFiles = []string{}
+		}
+		if s.Paths == nil {
+			s.Paths = []string{}
 		}
 		if st := stats[s.ID]; st != nil {
 			s.Entries = st.Total
@@ -418,6 +450,8 @@ func (m *Manager) Sources() []SourceInfo {
 		switch {
 		case s.Kind == KindSystem:
 			return 0
+		case s.Kind == KindLive && s.Running:
+			return 1
 		case s.Kind == KindNet:
 			return 1
 		case s.Running && s.Available:
