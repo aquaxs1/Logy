@@ -15,6 +15,9 @@ base { archivesName = 'logy-packetlog' }
 
 repositories { mavenCentral() }
 
+// Pakete mit versionsabhängiger API (Compat.java) je nach Minecraft-Version.
+sourceSets { main { java { srcDir(unobfuscated ? 'src/mc26/java' : 'src/mc1/java') } } }
+
 dependencies {
     minecraft "com.mojang:minecraft:${mc}"
     if (unobfuscated) {

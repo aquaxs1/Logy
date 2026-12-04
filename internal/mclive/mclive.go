@@ -46,6 +46,7 @@ type Session struct {
 	Ended         time.Time `json:"ended,omitempty"`
 	Lines         int       `json:"lines"`
 	Packets       int       `json:"packets"`
+	Actions       int       `json:"actions"`
 	Errors        int       `json:"errors"`
 	Label         string    `json:"label"`
 	bye           bool
@@ -132,9 +133,9 @@ func (h *Hub) HandleEvents(w http.ResponseWriter, r *http.Request) {
 		h.sessions[s.ID] = s
 	}
 	in := p.Session
-	lines, packets, errs, bye, ended := s.Lines, s.Packets, s.Errors, s.bye, s.Ended
+	lines, packets, actions, errs, bye, ended := s.Lines, s.Packets, s.Actions, s.Errors, s.bye, s.Ended
 	*s = in.Session
-	s.Lines, s.Packets, s.Errors, s.bye, s.Ended = lines, packets, errs, bye || p.Bye, ended
+	s.Lines, s.Packets, s.Actions, s.Errors, s.bye, s.Ended = lines, packets, actions, errs, bye || p.Bye, ended
 	if in.StartedMS > 0 {
 		s.Started = time.UnixMilli(in.StartedMS)
 	}
@@ -157,9 +158,19 @@ func (h *Hub) HandleEvents(w http.ResponseWriter, r *http.Request) {
 			ent.Time = now
 		}
 		switch e.Stream {
+		case "actions":
+			s.Actions++
+			ent.Channel = label + " · Aktionen"
+			ent.Message = e.Msg
 		case "packets":
-			s.Packets++
-			ent.Channel = label + " · Pakete"
+			// Kanal je Richtung: "… · C→S" (an den Server), "… · S→C" (vom Server).
+			switch e.Dir {
+			case "C→S", "S→C":
+				s.Packets++
+				ent.Channel = label + " · " + e.Dir
+			default: // Verbindung, Statistik, Logy
+				ent.Channel = label + " · Sitzung"
+			}
 			ent.Message = "[" + e.Dir + "] " + e.Msg
 		default:
 			s.Lines++

@@ -97,7 +97,9 @@
       <div class="seg" id="mcStream">
         <button data-s="" class="on">Alles</button>
         <button data-s="Spiel"><svg class="i"><use href="#i-scroll-text"/></svg>Spiel-Log</button>
-        <button data-s="Pakete"><svg class="i"><use href="#i-activity"/></svg>Pakete</button>
+        <button data-s="Aktionen" title="Was an den Server geschickt wurde, lesbar: Chat, Befehle, Blöcke, Inventar, Bewegung …"><svg class="i"><use href="#i-hammer"/></svg>Aktionen</button>
+        <button data-s="C→S" title="Alle Pakete vom Client an den Server"><svg class="i"><use href="#i-arrow-up"/></svg>An Server</button>
+        <button data-s="S→C" title="Alle Pakete vom Server an den Client"><svg class="i"><use href="#i-arrow-down"/></svg>Vom Server</button>
         <button data-s="Sitzung"><svg class="i"><use href="#i-history"/></svg>Sitzungen</button>
       </div>
       <span class="muted small" id="mcFilterInfo"></span>
@@ -228,7 +230,9 @@
         <label class="switch"><input type="checkbox" id="modIn" checked><span>Empfangene Pakete</span></label>
         <label class="switch"><input type="checkbox" id="modOut" checked><span>Gesendete Pakete</span></label>
         <label class="switch"><input type="checkbox" id="modContent" checked><span>Paketinhalt mitschreiben (z.B. Chat-Text, Koordinaten)</span></label>
-        <label class="switch"><input type="checkbox" id="modFilter" checked><span>Sehr häufige Pakete ausblenden (Bewegung, Chunks, Keep-Alive, Sounds …)</span></label>
+        <label class="switch"><input type="checkbox" id="modActions" checked><span>Gesendetes zusätzlich als lesbare Aktionen (Chat, Befehle, Blöcke, Inventar …)</span></label>
+        <label class="switch"><input type="checkbox" id="modThrottle" checked><span>Eigene Bewegungen zusammenfassen (höchstens 1 Zeile pro Sekunde)</span></label>
+        <label class="switch"><input type="checkbox" id="modFilter" checked><span>Häufige Pakete <b>vom Server</b> ausblenden (Chunks, Entity-Bewegungen, Sounds …) – Gesendetes bleibt vollständig</span></label>
         <div class="inline field-row"><span>Statistik alle</span><input type="number" id="modSummary" min="0" max="3600" value="10"><span>Sekunden (0 = aus)</span></div>
         <div class="inline field-row"><span>Höchstens</span><input type="number" id="modMax" min="1" max="10000" value="200"><span>MB pro Sitzung</span></div>
       </section>

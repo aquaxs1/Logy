@@ -123,7 +123,14 @@ Voraussetzung ist der **[Fabric Loader](https://fabricmc.net/use/)** auf dem Cli
 Startet Minecraft oder ein Minecraft-Server mit der Mod **auf demselben PC**, meldet sich die Mod bei Logy (`http://127.0.0.1:7878/api/minecraft/events`). Daraufhin erscheint der Reiter **Minecraft**:
 
 - **Sitzungskarten** für jeden Client und Server, mit Live-/Beendet-Status. Client-Karten zeigen den Spielernamen, Minecraft- und Fabric-Version, die Anzahl der Mods, mit welchem Server der Client gerade verbunden ist und seit wann er läuft. Server-Karten zeigen Servername (MOTD), Welt, Port und offene Verbindungen. Dazu kommen jeweils die Zähler für Logzeilen, Pakete und Fehler.
-- **Alle Spiel-Logs** (dasselbe wie `latest.log`, inklusive Stacktraces), **alle Pakete** und **Sitzungsereignisse** (gestartet, beendet, abgestürzt), gefiltert über die Schalter *Alles / Spiel-Log / Pakete / Sitzungen*. Ein Klick auf eine Karte zeigt nur diese Sitzung.
+- Filter über die Schalter oben, ein Klick auf eine Karte zeigt nur diese Sitzung:
+  - **Spiel-Log**: alle Zeilen aus dem Spiel-Log (dasselbe wie `latest.log`, inklusive Stacktraces).
+  - **Aktionen**: was du an den Server schickst, lesbar auf Deutsch. Zum Beispiel `Chat: „hi“`, `Befehl: /home`, `Block abgebaut bei 12 64 -3 (Seite oben)`, `Rechtsklick auf Block …`, `Hotbar-Slot 3 gewählt`, `Inventar-Klick: Slot 36 …`, `Sprinten begonnen`, `Bewegung: Position … · Blick … · am Boden`, `Schild beschrieben …`, `Respawn`. Auf einem Server steht davor, von welchem Client die Aktion kam.
+  - **An Server (C→S)**: jedes Paket vom Client an den Server, mit Inhalt.
+  - **Vom Server (S→C)**: jedes Paket vom Server an den Client, mit Inhalt.
+  - **Sitzungen**: gestartet, verbunden, getrennt, beendet, abgestürzt, dazu die Statistik.
+
+**Was ausgeblendet wird:** Gesendetes wird **vollständig** geloggt. Nur deine Bewegungen fasst die Mod zu höchstens einer Zeile pro Sekunde zusammen (mit Anzahl), und `client_tick_end` (20× pro Sekunde, ohne Inhalt) fehlt. Vom Server wird standardmäßig Rauschen ausgeblendet: Chunks, Entity-Bewegungen, Sounds, Partikel. Beides lässt sich im Mod-Builder abschalten. Den Inhalt eines Pakets liest die Mod notfalls per Reflection aus. Unter 1.21.x heißen die Felder im Spiel `field_12345`, dort werden nur die Werte gezeigt.
 - Läuft Logy beim Spielstart noch nicht, puffert die Mod die letzten 5000 Ereignisse und schickt sie nach, sobald Logy erreichbar ist.
 - Meldet sich eine Sitzung 20 Sekunden lang nicht mehr, markiert Logy sie als beendet und vermerkt „Spiel beendet oder abgestürzt?“.
 
@@ -137,7 +144,7 @@ Zusätzlich schreibt die Mod alle Pakete nach `logs/logy-packets.log`:
 2026-12-02T20:38:09.000+01:00 DEBUG [Statistik] Statistik 10s: 523 empfangen, 120 gesendet, 480 ausgeblendet. Häufigste: …
 ```
 
-`S→C` heißt Server an Client, `C→S` Client an Server. Bei jedem Spielstart wird die Datei neu begonnen; die vorherige bleibt als `logy-packets.old.log` erhalten, frühere Sitzungen liegen außerdem im Logy-Archiv. Feineinstellungen sind auch nachträglich in `config/logy-packetlog.json` möglich, z.B. `include`/`exclude` mit Platzhaltern wie `*:move_*`, `liveLink` (Verbindung zu Logy an/aus) und `logyPort`.
+`S→C` heißt Server an Client, `C→S` Client an Server. Bei jedem Spielstart wird die Datei neu begonnen; die vorherige bleibt als `logy-packets.old.log` erhalten, frühere Sitzungen liegen außerdem im Logy-Archiv. Feineinstellungen sind auch nachträglich in `config/logy-packetlog.json` möglich. Dort gibt es `include`, `exclude` (Pakete vom Server) und `excludeSent` (Pakete an den Server), jeweils mit Platzhaltern wie `*:move_*`. Außerdem `throttleMovement`, `actions`, `liveLink` (Verbindung zu Logy an/aus) und `logyPort`.
 
 Der Quellcode der Mod liegt in `mod/`:
 

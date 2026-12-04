@@ -75,6 +75,9 @@ type Options struct {
 	MaxFileMB        int      `json:"maxFileMB"`
 	Include          []string `json:"include"`
 	Exclude          []string `json:"exclude"`
+	ExcludeSent      []string `json:"excludeSent"`
+	ThrottleMovement bool     `json:"throttleMovement"`
+	Actions          bool     `json:"actions"`
 	LiveLink         bool     `json:"liveLink"`
 	LogyPort         int      `json:"logyPort"`
 }
@@ -82,10 +85,10 @@ type Options struct {
 // DefaultExclude hides very frequent packets (movement, chunks, keep-alive …).
 var DefaultExclude = []string{
 	"*:keep_alive", "*:ping", "*:pong", "*:ping_request", "*:pong_response",
-	"*:move_player_*", "*:move_entity_*", "*:move_minecart_along_track", "*:set_entity_motion", "*:rotate_head",
+	"*:move_entity_*", "*:move_minecart_along_track", "*:set_entity_motion", "*:rotate_head",
 	"*:teleport_entity", "*:entity_position_sync", "*:set_entity_data", "*:update_attributes",
 	"*:level_chunk_with_light", "*:light_update", "*:forget_level_chunk", "*:chunk_batch_*", "*:chunks_biomes",
-	"*:set_time", "*:client_tick_end", "*:player_input", "*:player_loaded", "*:bundle_delimiter",
+	"*:set_time", "*:bundle_delimiter",
 	"*:section_blocks_update", "*:block_update", "*:sound", "*:sound_entity", "*:level_particles",
 	"*:set_equipment", "*:animate", "*:set_chunk_cache_center", "*:block_destruction",
 }
@@ -93,7 +96,8 @@ var DefaultExclude = []string{
 // DefaultOptions returns the recommended settings.
 func DefaultOptions() Options {
 	return Options{Inbound: true, Outbound: true, Content: true, MaxContentLength: 400, SummarySeconds: 10,
-		MaxFileMB: 200, Exclude: DefaultExclude, LiveLink: true, LogyPort: 7878}
+		MaxFileMB: 200, Exclude: DefaultExclude, ExcludeSent: []string{"*:client_tick_end"},
+		ThrottleMovement: true, Actions: true, LiveLink: true, LogyPort: 7878}
 }
 
 // Build returns the mod jar for a variant with the given options embedded.
@@ -125,6 +129,9 @@ func Build(variant string, opt Options) ([]byte, string, error) {
 	}
 	if opt.Exclude == nil {
 		opt.Exclude = []string{}
+	}
+	if opt.ExcludeSent == nil {
+		opt.ExcludeSent = []string{}
 	}
 	cfg, _ := json.MarshalIndent(opt, "", "  ")
 

@@ -28,7 +28,7 @@ func TestSessionLifecycle(t *testing.T) {
 	if len(ss) != 1 || !ss[0].Active || ss[0].Label != "Client Steve" || ss[0].Lines != 1 || ss[0].Packets != 1 || ss[0].Errors != 1 {
 		t.Fatalf("bad session: %+v", ss)
 	}
-	r, _ := st.Query(logs.Filter{Channel: "* · Pakete"})
+	r, _ := st.Query(logs.Filter{Channel: "* · S→C"})
 	if r.Total != 1 || r.Entries[0].Message != "[S→C] minecraft:system_chat" {
 		t.Fatalf("packets: %+v", r.Entries)
 	}

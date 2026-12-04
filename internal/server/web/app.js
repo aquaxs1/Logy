@@ -877,6 +877,7 @@ async function openModBuilder() {
   const d = mod.data.defaults;
   $("modIn").checked = d.inbound; $("modOut").checked = d.outbound; $("modContent").checked = d.content;
   $("modSummary").value = d.summarySeconds; $("modMax").value = d.maxFileMB;
+  $("modThrottle").checked = d.throttleMovement !== false; $("modActions").checked = d.actions !== false;
   if (!mod.target || !mod.data.targets.some((t) => t.id === mod.target.id)) mod.target = mod.data.targets.find((t) => t.fabric) || mod.data.targets[0] || null;
   else mod.target = mod.data.targets.find((t) => t.id === mod.target.id);
   mod.variant = (mod.target && mod.target.variant) || (mod.data.variants[0] && mod.data.variants[0].id);
@@ -919,6 +920,8 @@ function modOptions() {
     inbound: $("modIn").checked, outbound: $("modOut").checked, content: $("modContent").checked,
     maxContentLength: 400, summarySeconds: +$("modSummary").value || 0, maxFileMB: +$("modMax").value || 200,
     include: [], exclude: $("modFilter").checked ? mod.data.defaults.exclude : [],
+    excludeSent: mod.data.defaults.excludeSent || [], throttleMovement: $("modThrottle").checked, actions: $("modActions").checked,
+    liveLink: true, logyPort: mod.data.defaults.logyPort || 7878,
   };
 }
 
@@ -1027,7 +1030,7 @@ async function refreshMc() {
         <span class="t"><small>${client ? "Client" : "Server"}${x.player && !client ? "" : ""}</small><b>${esc(client ? (x.player || "Unbekannter Spieler") : x.label.replace(/^Server /, ""))}</b></span>
         <span class="live${x.active ? "" : " off"}">${x.active ? "live" : "beendet"}</span></div>
       <div class="mcs-facts">${facts.map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join("")}</div>
-      <div class="mcs-count"><span class="badge">${num(x.lines)} Logzeilen</span><span class="badge">${num(x.packets)} Pakete</span>${x.errors ? `<span class="badge err">${num(x.errors)} Fehler</span>` : ""}</div>
+      <div class="mcs-count"><span class="badge">${num(x.lines)} Logzeilen</span><span class="badge">${num(x.actions || 0)} Aktionen</span><span class="badge">${num(x.packets)} Pakete</span>${x.errors ? `<span class="badge err">${num(x.errors)} Fehler</span>` : ""}</div>
     </button>`;
   }).join("");
   el.querySelectorAll(".mcs").forEach((b) => {
@@ -1043,7 +1046,7 @@ async function refreshMc() {
 function mcFilterInfo() {
   const parts = [];
   if (state.mcSession) parts.push(state.mcSession);
-  if (state.mcStream) parts.push({ Spiel: "nur Spiel-Log", Pakete: "nur Pakete", Sitzung: "nur Sitzungsereignisse" }[state.mcStream]);
+  if (state.mcStream) parts.push({ Spiel: "nur Spiel-Log", Aktionen: "nur Aktionen", "C→S": "nur Pakete an den Server", "S→C": "nur Pakete vom Server", Sitzung: "nur Sitzungsereignisse" }[state.mcStream]);
   $("mcFilterInfo").textContent = parts.length ? "Filter: " + parts.join(" · ") + " – Karte erneut klicken zum Aufheben" : "Karte anklicken, um nur diese Sitzung zu zeigen";
 }
 

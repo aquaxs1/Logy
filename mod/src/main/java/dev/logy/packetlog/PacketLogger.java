@@ -10,6 +10,7 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.BundlePacket;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 
 import java.io.BufferedWriter;
 import java.io.InputStream;
@@ -48,6 +49,7 @@ public final class PacketLogger {
     private static Path file;
     private static List<Pattern> include = List.of();
     private static List<Pattern> exclude = List.of();
+    private static List<Pattern> excludeSent = List.of();
 
     // Statistik (auch gefilterte Pakete werden gezählt)
     private static final Map<String, Long> STATS = new HashMap<>();
@@ -64,7 +66,14 @@ public final class PacketLogger {
         public int summarySeconds = 10;
         public int maxFileMB = 200;
         public List<String> include = new ArrayList<>();
+        /** Ausgeblendete Pakete vom Server (S→C), z.B. Chunk- und Entity-Updates. */
         public List<String> exclude = new ArrayList<>();
+        /** Ausgeblendete Pakete an den Server (C→S); standardmäßig fast nichts. */
+        public List<String> excludeSent = new ArrayList<>(List.of("*:client_tick_end"));
+        /** Gesendete Bewegungen höchstens einmal pro Sekunde (mit Anzahl) zeigen. */
+        public boolean throttleMovement = true;
+        /** Gesendete Pakete zusätzlich als lesbare Aktion ("Befehl: /home"). */
+        public boolean actions = true;
         /** Live-Verbindung zur Logy-App auf diesem PC. */
         public boolean liveLink = true;
         public int logyPort = 7878;
@@ -77,6 +86,7 @@ public final class PacketLogger {
         config = loadConfig();
         include = compile(config.include);
         exclude = compile(config.exclude);
+        excludeSent = compile(config.excludeSent);
         Path dir = FabricLoader.getInstance().getGameDir().resolve("logs");
         file = dir.resolve("logy-packets.log");
         try {
@@ -137,9 +147,11 @@ public final class PacketLogger {
             start();
             ChannelPipeline p = ctx.pipeline();
             if (p.get(HANDLER_NAME) != null) return;
-            p.addBefore(ctx.name(), HANDLER_NAME, new Handler(connection));
+            Handler handler = new Handler(connection);
+            p.addBefore(ctx.name(), HANDLER_NAME, handler);
             boolean clientSide = connection.getReceiving() == PacketFlow.CLIENTBOUND;
             String a = addr(ctx.channel().remoteAddress());
+            handler.peer = a;
             String msg = (clientSide ? "Client verbunden mit Server " : "Client verbunden von ") + a;
             line("INFO", "Verbindung", msg);
             LogyLink.connectionOpened(clientSide, a);
@@ -155,6 +167,10 @@ public final class PacketLogger {
 
     static final class Handler extends ChannelDuplexHandler {
         private final boolean clientSide;
+        /** Gegenstelle (auf dem Server: der Spieler-Client), für Aktionszeilen. */
+        String peer = "";
+        long lastMove;
+        int movesSkipped;
 
         Handler(Connection c) {
             boolean cs;
@@ -169,7 +185,7 @@ public final class PacketLogger {
         @Override
         public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
             if (config.inbound && msg instanceof Packet<?> p) {
-                packet(true, clientSide, p);
+                packet(this, true, clientSide, p);
             }
             super.channelRead(ctx, msg);
         }
@@ -177,7 +193,7 @@ public final class PacketLogger {
         @Override
         public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) throws Exception {
             if (config.outbound && msg instanceof Packet<?> p) {
-                packet(false, clientSide, p);
+                packet(this, false, clientSide, p);
             }
             super.write(ctx, msg, promise);
         }
@@ -200,10 +216,10 @@ public final class PacketLogger {
         }
     }
 
-    private static void packet(boolean inbound, boolean clientSide, Packet<?> p) {
+    private static void packet(Handler h, boolean inbound, boolean clientSide, Packet<?> p) {
         if (p instanceof BundlePacket<?> b) {
             for (Object sub : b.subPackets()) {
-                if (sub instanceof Packet<?> sp) packet(inbound, clientSide, sp);
+                if (sub instanceof Packet<?> sp) packet(h, inbound, clientSide, sp);
             }
             return;
         }
@@ -212,7 +228,20 @@ public final class PacketLogger {
         String dir = toClient ? "S→C" : "C→S";
         String id = packetId(p);
         String key = id.toLowerCase();
-        boolean shown = (include.isEmpty() || matches(include, key)) && !matches(exclude, key);
+        boolean shown = (include.isEmpty() || matches(include, key)) && !matches(toClient ? exclude : excludeSent, key);
+        // Gesendete Bewegungen (bis zu 20 pro Sekunde) zusammenfassen.
+        String moveNote = "";
+        if (shown && !toClient && config.throttleMovement && p instanceof ServerboundMovePlayerPacket) {
+            long now = System.currentTimeMillis();
+            if (now - h.lastMove < 1000) {
+                h.movesSkipped++;
+                shown = false;
+            } else {
+                if (h.movesSkipped > 0) moveNote = " (+" + h.movesSkipped + " weitere seit der letzten Zeile)";
+                h.lastMove = now;
+                h.movesSkipped = 0;
+            }
+        }
         synchronized (STATS) {
             if (inbound) statIn++; else statOut++;
             if (!shown) statFiltered++;
@@ -225,8 +254,19 @@ public final class PacketLogger {
             String c = content(p);
             if (!c.isEmpty()) sb.append("  ").append(c);
         }
+        sb.append(moveNote);
         line(level, dir, sb.toString());
         LogyLink.packet(level, dir, sb.toString());
+        // Was an den Server geht, zusätzlich als lesbare Aktion.
+        if (!toClient && config.actions) {
+            String action = Actions.describe(p);
+            if (action != null) {
+                if (!clientSide && !h.peer.isEmpty()) action = "[" + h.peer + "] " + action;
+                action += moveNote;
+                line("INFO", "Aktion", action);
+                LogyLink.action(action);
+            }
+        }
     }
 
     private static boolean matches(List<Pattern> pats, String key) {
@@ -251,7 +291,15 @@ public final class PacketLogger {
         } catch (Throwable t) {
             return "";
         }
-        if (IDENTITY.matcher(s).matches()) return "";
+        if (IDENTITY.matcher(s).matches()) {
+            // Normale Klasse ohne toString(): Felder auslesen.
+            try {
+                s = Dump.of(p);
+            } catch (Throwable t) {
+                return "";
+            }
+            if (s.isEmpty()) return "";
+        }
         // "ClientboundXyzPacket[a=1]" -> "[a=1]"; Paketname steht schon in der ID.
         int br = s.indexOf('[');
         if (br > 0 && br < 80 && s.endsWith("]")) s = s.substring(br);

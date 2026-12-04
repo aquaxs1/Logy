@@ -89,6 +89,17 @@ public final class LogyLink {
         add(e);
     }
 
+    /** Eine lesbare Aktion (was an den Server geschickt wurde). */
+    public static void action(String msg) {
+        if (!enabled) return;
+        Map<String, Object> e = new LinkedHashMap<>();
+        e.put("t", System.currentTimeMillis());
+        e.put("level", "INFO");
+        e.put("stream", "actions");
+        e.put("msg", msg);
+        add(e);
+    }
+
     public static void connectionOpened(boolean clientSide, String address) {
         if (clientSide) remote = address;
         else CONNECTIONS.incrementAndGet();
